@@ -10,7 +10,9 @@ export function numeroWhatsApp(numero: string): string {
 	return '549' + digitos.replace(/^0+/, '');
 }
 
-export const enlaceWhatsApp = (numero: string) => `https://wa.me/${numeroWhatsApp(numero)}`;
+/** Con `texto`, el chat se abre con ese mensaje ya escrito (el comercio solo toca Enviar). */
+export const enlaceWhatsApp = (numero: string, texto?: string) =>
+	`https://wa.me/${numeroWhatsApp(numero)}` + (texto ? `?text=${encodeURIComponent(texto)}` : '');
 
 /** Solo los dígitos: lo que espera el esquema `tel:`. */
 export const enlaceLlamada = (numero: string) => `tel:${numero.replace(/\D/g, '')}`;

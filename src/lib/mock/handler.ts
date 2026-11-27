@@ -5,6 +5,7 @@ import type {
 	Empresa,
 	HorariosPorDia,
 	MiTurno,
+	Oferta,
 	Publicidad,
 	ReporteAdmin,
 	Resena,
@@ -130,6 +131,7 @@ const resenas: Record<number, Resena[]> = {};
 }
 const resenasTurno = new Map<number, { empresa_id: number; resena: Resena }>();
 // Reportes de ejemplo para que la solapa "Reportes" del admin se vea con contenido.
+const reclamantes = new Map<number, number>(); // id de reporte → usuario que reclamó la ficha
 const reportes: ReporteAdmin[] = [
 	{
 		id: 1,
@@ -160,6 +162,23 @@ const reportes: ReporteAdmin[] = [
 	}
 ];
 const ocupados: Record<string, string[]> = {};
+// Servicios y profesionales por comercio (GET/PUT /empresas/:id/servicios). La peluquería de
+// ejemplo arranca con algunos para que se vean en la ficha y al reservar.
+// shortcut: al reservar, el mock no descuenta la duración de cada servicio ni separa la agenda por
+// profesional (lo hace el backend real); si hace falta probarlo acá, guardarlo en `ocupados`.
+const ofertas: Record<number, Oferta> = {
+	1: {
+		servicios: [
+			{ id: 1, nombre: 'Corte', duracion_min: 30, precio: 9000 },
+			{ id: 2, nombre: 'Color', duracion_min: 90, precio: 25000 }
+		],
+		profesionales: [
+			{ id: 1, nombre: 'Emanuel' },
+			{ id: 2, nombre: 'Sofía' }
+		]
+	}
+};
+let nextOfertaId = 100;
 // Dueños y clientes extra para que la solapa "Usuarios" del admin se vea con contenido.
 // (El login mock solo reconoce los 3 de usuariosSeed; estos son para listar/gestionar.)
 let usuariosDinamicos: {
@@ -367,7 +386,8 @@ function turnosDemo(): TurnoRecibido[] {
 			fecha: '2026-10-20',
 			hora: '10:00',
 			estado: 'confirmado',
-			cliente_nombre: 'Martina Gómez'
+			cliente_nombre: 'Martina Gómez',
+			cliente_telefono: '2392 411234'
 		},
 		{
 			id: 9002,
@@ -695,6 +715,21 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		horarios[e.id] = body.horarios ?? {};
 		return json(horarios[e.id]);
 	}
+	if (method === 'GET' && (m = pathname.match(/^\/empresas\/([^/]+)\/servicios$/))) {
+		const e = buscarEmpresa(m[1]);
+		if (!e) return errorJson(404, 'Empresa no encontrada');
+		return json(ofertas[e.id] ?? { servicios: [], profesionales: [] });
+	}
+	if (method === 'PUT' && (m = pathname.match(/^\/empresas\/([^/]+)\/servicios$/))) {
+		const e = buscarEmpresa(m[1]);
+		if (!e) return errorJson(404, 'Empresa no encontrada');
+		const conId = <T extends { id?: number }>(x: T) => ({ ...x, id: x.id ?? nextOfertaId++ });
+		ofertas[e.id] = {
+			servicios: (body.servicios ?? []).map(conId),
+			profesionales: (body.profesionales ?? []).map(conId)
+		};
+		return json(ofertas[e.id]);
+	}
 	if (method === 'GET' && (m = pathname.match(/^\/empresas\/([^/]+)\/telefonos$/))) {
 		const e = buscarEmpresa(m[1]);
 		if (!e) return errorJson(404, 'Empresa no encontrada');
@@ -763,6 +798,7 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 				estado: 'confirmado',
 				cliente_nombre: nombre,
 				cliente_email: String(body.cliente_email ?? '').trim() || null,
+				cliente_telefono: String(body.cliente_telefono ?? '').trim() || null,
 				sin_cuenta: true,
 				origen: 'mostrador',
 				nota: String(body.nota ?? '').trim() || null
@@ -867,16 +903,27 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 	if (method === 'POST' && (m = pathname.match(/^\/empresas\/([^/]+)\/reportes$/))) {
 		const e = buscarEmpresa(m[1]);
 		if (!e) return errorJson(404, 'Empresa no encontrada');
+		if (body.reclamo) {
+			if (auth.user?.rol !== 'admin')
+				return errorJson(403, 'Solo una cuenta de comercio puede reclamar una ficha');
+			if (e.usuario_id != null) return errorJson(409, 'Este comercio ya tiene dueño');
+			reclamantes.set(nextReporteId, auth.user.id);
+		}
 		reportes.push({
 			id: nextReporteId++,
 			empresa_id: e.id,
 			empresa_nombre: e.nombre,
 			usuario_nombre: 'Vos (simulado)',
 			descripcion: body.descripcion,
+			es_reclamo: !!body.reclamo,
 			resuelto: false,
 			creado_en: new Date().toISOString()
 		});
-		return json({ message: 'Reporte enviado. Gracias por avisarnos.' });
+		return json({
+			message: body.reclamo
+				? 'Pedido enviado. Te avisamos cuando lo revisemos.'
+				: 'Reporte enviado. Gracias por avisarnos.'
+		});
 	}
 	// 1.4 — Sello clásico (compat) + flujo con estado.
 	if (method === 'PUT' && (m = pathname.match(/^\/empresas\/([^/]+)\/verificado$/))) {
@@ -929,6 +976,15 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		if (!r) return errorJson(404, 'Reporte no encontrado');
 		r.resuelto = true;
 		return json({ message: 'Reporte resuelto' });
+	}
+	if (method === 'PUT' && (m = pathname.match(/^\/reportes\/(\d+)\/aprobar-reclamo$/))) {
+		const r = reportes.find((x) => x.id === Number(m![1]));
+		const e = r && buscarEmpresa(String(r.empresa_id));
+		if (!r?.es_reclamo || r.resuelto || !e || e.usuario_id != null)
+			return errorJson(409, 'El reclamo ya no se puede aprobar');
+		e.usuario_id = reclamantes.get(r.id) ?? null;
+		r.resuelto = true;
+		return json({ message: 'Reclamo aprobado' });
 	}
 
 	// ---------- Empresas ----------
@@ -1295,6 +1351,11 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		}
 		horasRecordatorioMock = horas;
 		return json({ horas });
+	}
+	if (method === 'POST' && pathname === '/usuarios/yo/eliminar') {
+		// shortcut: el mock no tiene usuarios persistentes; solo valida que venga la contraseña.
+		if (!body.password) return errorJson(400, 'La contraseña no es correcta');
+		return json({ message: 'Tu cuenta fue eliminada' });
 	}
 	if (method === 'PUT' && pathname === '/usuarios/yo') {
 		if (body.email !== undefined) {

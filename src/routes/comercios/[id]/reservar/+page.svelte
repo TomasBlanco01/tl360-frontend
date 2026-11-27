@@ -2,8 +2,8 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api, ApiError } from '$lib/api';
-	import type { Empresa, HorariosPorDia } from '$lib/types';
-	import { slotsDelDia } from '$lib/turnos';
+	import type { Empresa, HorariosPorDia, Ocupado, Oferta } from '$lib/types';
+	import { horaLibre, slotsDelDia } from '$lib/turnos';
 	import { urlEmpresa } from '$lib/slug';
 	import { exigirAcceso } from '$lib/auth/guard';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -19,7 +19,11 @@
 
 	let empresa = $state<Empresa | null>(null);
 	let horarios = $state<HorariosPorDia>({});
-	let ocupados = $state<string[]>([]);
+	let ocupados = $state<Ocupado[]>([]);
+	let oferta = $state<Oferta>({ servicios: [], profesionales: [] });
+	let servicioId = $state<number | null>(null);
+	// null = sin preferencia: el backend asigna al primero libre.
+	let profesionalId = $state<number | null>(null);
 	let fecha = $state('');
 	let horaSeleccionada = $state<string | null>(null);
 	let paso = $state<'fecha' | 'confirmar' | 'exito'>('fecha');
@@ -47,16 +51,26 @@
 				.get<HorariosPorDia>(`/empresas/horarios/${e.id}`)
 				.then((h) => (horarios = h))
 				.catch((err) => console.error(err));
+			api
+				.get<Oferta>(`/empresas/${e.id}/servicios`)
+				.then(
+					(o) => (oferta = { servicios: o?.servicios ?? [], profesionales: o?.profesionales ?? [] })
+				)
+				.catch(() => {});
 		});
 	});
 
 	async function cargarOcupados() {
 		if (!fecha || !empresa) return;
 		try {
-			const res = await api.get<{ hora: string }[]>(
+			const res = await api.get<Partial<Ocupado>[]>(
 				`/turnos/ocupados?empresa_id=${empresa.id}&fecha=${fecha}`
 			);
-			ocupados = res.map((t) => t.hora);
+			ocupados = res.map((t) => ({
+				hora: t.hora!,
+				duracion_min: t.duracion_min ?? pasoMin,
+				profesional_id: t.profesional_id ?? null
+			}));
 		} catch (err) {
 			console.error(err);
 		}
@@ -66,10 +80,28 @@
 		if (fecha) cargarOcupados();
 	});
 
-	const slots = $derived(slotsDelDia(fecha, horarios, empresa?.duracion_turno_min || 30));
+	const pasoMin = $derived(empresa?.duracion_turno_min || 30);
+	const servicio = $derived(oferta.servicios.find((s) => s.id === servicioId) ?? null);
+	const duracion = $derived(servicio?.duracion_min ?? pasoMin);
+	// Con servicios cargados, primero se elige uno: de eso depende cuánto dura el turno.
+	const falta = $derived(oferta.servicios.length > 0 && !servicio);
+	const candidatos = $derived(
+		profesionalId != null
+			? [profesionalId]
+			: oferta.profesionales.length > 0
+				? oferta.profesionales.map((p) => p.id!)
+				: [null]
+	);
+	const slots = $derived(falta ? [] : slotsDelDia(fecha, horarios, pasoMin, duracion));
+	const libre = (hora: string) => horaLibre(hora, duracion, ocupados, candidatos);
+
+	function reiniciarHora() {
+		horaSeleccionada = null;
+		paso = 'fecha';
+	}
 
 	function elegirHora(hora: string) {
-		if (ocupados.includes(hora)) return;
+		if (!libre(hora)) return;
 		horaSeleccionada = hora;
 		paso = 'confirmar';
 	}
@@ -82,14 +114,16 @@
 			const res = await api.post<{ id?: number }>('/turnos/reservar', {
 				empresa_id: empresa.id,
 				fecha,
-				hora: horaSeleccionada
+				hora: horaSeleccionada,
+				...(servicio && { servicio_id: servicio.id }),
+				...(profesionalId != null && { profesional_id: profesionalId })
 			});
 			evento = {
 				id: res?.id ?? `${empresa.id}-${fecha}-${horaSeleccionada}`,
-				titulo: `Turno en ${empresa.nombre}`,
+				titulo: servicio ? `${servicio.nombre} en ${empresa.nombre}` : `Turno en ${empresa.nombre}`,
 				fecha,
 				hora: horaSeleccionada,
-				duracionMin: empresa.duracion_turno_min || 30,
+				duracionMin: duracion,
 				lugar: empresa.direccion
 			};
 			paso = 'exito';
@@ -168,6 +202,40 @@
 		</Card>
 	{:else}
 		<Card class="p-6">
+			{#if oferta.servicios.length > 0}
+				<label class="mb-4 block text-sm font-medium text-gray-700 dark:text-gray-200">
+					Servicio <span class="text-danger-600">*</span>
+					<select
+						bind:value={servicioId}
+						onchange={reiniciarHora}
+						class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+					>
+						<option value={null} disabled>Elegí un servicio</option>
+						{#each oferta.servicios as s (s.id)}
+							<option value={s.id}>
+								{s.nombre} · {s.duracion_min} min{s.precio != null
+									? ` · $${s.precio.toLocaleString('es-AR')}`
+									: ''}
+							</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+			{#if oferta.profesionales.length > 0}
+				<label class="mb-4 block text-sm font-medium text-gray-700 dark:text-gray-200">
+					Profesional
+					<select
+						bind:value={profesionalId}
+						onchange={reiniciarHora}
+						class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+					>
+						<option value={null}>Cualquiera disponible</option>
+						{#each oferta.profesionales as p (p.id)}
+							<option value={p.id}>{p.nombre}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
 			<label class="mb-4 block text-sm font-medium text-gray-700 dark:text-gray-200">
 				Elegí una fecha <span class="text-danger-600">*</span>
 				<input
@@ -179,7 +247,11 @@
 				/>
 			</label>
 
-			{#if fecha}
+			{#if fecha && falta}
+				<p class="text-center text-sm text-gray-500 dark:text-gray-400">
+					Elegí un servicio para ver los horarios.
+				</p>
+			{:else if fecha}
 				{#if slots.length === 0}
 					<p class="text-center text-sm text-danger-600">
 						No hay turnos disponibles para este día.
@@ -187,7 +259,7 @@
 				{:else}
 					<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">
 						{#each slots as hora (hora)}
-							{@const ocupado = ocupados.includes(hora)}
+							{@const ocupado = !libre(hora)}
 							<button
 								class="rounded-lg p-2.5 text-center text-sm font-semibold transition {ocupado
 									? 'cursor-not-allowed bg-danger-50 text-danger-600 opacity-60 dark:bg-danger-600/15'
@@ -215,6 +287,13 @@
 						month: 'long'
 					})} — {horaSeleccionada} hs
 				</p>
+				{#if servicio}
+					<p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+						{servicio.nombre} ({servicio.duracion_min} min){profesionalId != null
+							? ` · con ${oferta.profesionales.find((p) => p.id === profesionalId)?.nombre}`
+							: ''}
+					</p>
+				{/if}
 
 				{#if error}
 					<p class="mt-3 text-sm text-danger-600">{error}</p>

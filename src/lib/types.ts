@@ -5,6 +5,8 @@ export interface Usuario {
 	rol: 'cliente' | 'admin' | 'superadmin';
 	/** RF-01: obligatorio para reservar/cancelar turnos. Ausente = verificado (compat con sesiones viejas). */
 	email_verificado?: boolean;
+	/** Opcional: el comercio lo usa para recordar el turno por WhatsApp. */
+	telefono?: string | null;
 }
 
 export interface Rubro {
@@ -164,6 +166,8 @@ export interface MiTurno {
 	/** Para agregar el turno al calendario. */
 	empresa_direccion?: string;
 	duracion_min?: number | null;
+	servicio?: string | null;
+	profesional?: string | null;
 	/** RF-13: el turno ya tiene su calificación (solo se califica una vez). */
 	calificado?: boolean;
 }
@@ -177,11 +181,46 @@ export interface TurnoRecibido {
 	cliente_nombre: string;
 	/** Canal de contacto: correo de la cuenta o el que dejó quien no tiene cuenta. */
 	cliente_email?: string | null;
+	/** El de la cuenta o el que dejó al agendar sin cuenta: habilita el recordatorio por WhatsApp. */
+	cliente_telefono?: string | null;
 	/** true si el comercio lo agendó a mano para alguien sin cuenta. */
 	sin_cuenta?: boolean;
 	/** 'online' (reserva del cliente) o 'mostrador' (lo cargó el comercio). */
 	origen?: 'online' | 'mostrador';
 	nota?: string | null;
+	servicio?: string | null;
+	profesional?: string | null;
+	/** La del servicio; null si dura un paso de la grilla del comercio. */
+	duracion_min?: number | null;
+}
+
+/** Servicio de un comercio, con su duración (corte 30 min, color 90 min). */
+export interface Servicio {
+	/** Ausente en los que todavía no se guardaron. */
+	id?: number;
+	nombre: string;
+	duracion_min: number;
+	/** En pesos. */
+	precio?: number | null;
+}
+
+/** Quien atiende en el comercio: cada profesional tiene su propia agenda. */
+export interface Profesional {
+	id?: number;
+	nombre: string;
+}
+
+/** GET/PUT /empresas/:id/servicios */
+export interface Oferta {
+	servicios: Servicio[];
+	profesionales: Profesional[];
+}
+
+/** Lo que ocupa un turno ya tomado (GET /turnos/ocupados). */
+export interface Ocupado {
+	hora: string;
+	duracion_min: number;
+	profesional_id: number | null;
 }
 
 export interface LoginResponse {
@@ -203,6 +242,8 @@ export interface ReporteAdmin {
 	empresa_nombre: string;
 	usuario_nombre: string | null;
 	descripcion: string;
+	/** Pedido de titularidad de una ficha sin dueño (no es una queja). */
+	es_reclamo?: boolean;
 	resuelto: boolean;
 	creado_en: string;
 }

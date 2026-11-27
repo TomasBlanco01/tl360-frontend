@@ -200,7 +200,7 @@ describe('Mi cuenta', () => {
 					estado: 'confirmado',
 					empresa_nombre: 'Vieja',
 					empresa_id: 6,
-					calificado: false
+					calificado: true
 				}
 			]);
 			render(Cuenta);
@@ -246,13 +246,13 @@ describe('Mi cuenta', () => {
 				}
 			]);
 			render(Cuenta);
-			await userEvent.click(await screen.findByRole('button', { name: /Turnos pasados/ }));
-			expect(await screen.findByRole('link', { name: 'Calificar' })).toHaveAttribute(
-				'href',
-				'/comercios/7#opiniones'
-			);
+			// El aviso de arriba (RF-13: el sistema pide la calificación) y la tarjeta del turno.
+			expect(await screen.findByText(/¿Cómo te fue en/)).toHaveTextContent('Para calificar');
+			await userEvent.click(screen.getByRole('button', { name: /Turnos pasados/ }));
+			const enlaces = await screen.findAllByRole('link', { name: 'Calificar' });
+			expect(enlaces).toHaveLength(2);
+			for (const a of enlaces) expect(a).toHaveAttribute('href', '/comercios/7#opiniones');
 			expect(screen.getByText('Calificado')).toBeInTheDocument();
-			expect(screen.getAllByRole('link', { name: 'Calificar' })).toHaveLength(1);
 			expect(screen.getByText('Cancelado')).toBeInTheDocument();
 			expect(screen.getAllByText('Confirmado')).toHaveLength(2);
 		});
@@ -377,6 +377,23 @@ describe('Mi cuenta', () => {
 			expect(await screen.findByText('La contraseña actual no es correcta')).toBeInTheDocument();
 		});
 
+		it('eliminar la cuenta pide la contraseña, cierra la sesión y vuelve al inicio', async () => {
+			const post = api.post as ReturnType<typeof vi.fn>;
+			post.mockResolvedValue({ message: 'Tu cuenta fue eliminada' });
+			await abrirMisDatos();
+			const boton = screen.getByRole('button', { name: 'Eliminar mi cuenta' });
+			await userEvent.click(boton);
+			expect(screen.getByText('Ingresá tu contraseña para confirmar.')).toBeInTheDocument();
+			expect(post).not.toHaveBeenCalled();
+			await userEvent.type(screen.getByLabelText(/Contraseña para confirmar/), 'Clave1234');
+			await userEvent.click(boton);
+			await vi.waitFor(() =>
+				expect(post).toHaveBeenCalledWith('/usuarios/yo/eliminar', { password: 'Clave1234' })
+			);
+			expect(auth.user).toBeNull();
+			expect(goto).toHaveBeenCalledWith('/');
+		});
+
 		it('guardar datos llama a /usuarios/yo y actualiza el usuario', async () => {
 			put.mockResolvedValue({ ...ana, nombre: 'Ana Nueva', email_verificado: true });
 			await abrirMisDatos();
@@ -392,6 +409,20 @@ describe('Mi cuenta', () => {
 			);
 			expect(auth.user?.nombre).toBe('Ana Nueva');
 			expect(await screen.findByText('Datos actualizados correctamente.')).toBeInTheDocument();
+		});
+
+		it('el teléfono es opcional y se guarda con los datos', async () => {
+			put.mockResolvedValue({ ...ana, telefono: '2392 411234' });
+			await abrirMisDatos();
+			await userEvent.type(screen.getByLabelText(/Teléfono/), '2392 411234');
+			await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+			await vi.waitFor(() =>
+				expect(put).toHaveBeenCalledWith(
+					'/usuarios/yo',
+					expect.objectContaining({ telefono: '2392 411234' })
+				)
+			);
+			expect(auth.user?.telefono).toBe('2392 411234');
 		});
 
 		it('cambiar contraseña avisa si no coinciden', async () => {

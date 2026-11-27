@@ -42,6 +42,8 @@ export const SINONIMOS: Record<string, string[]> = {
 	peluqueria: ['peluqueria', 'barberia', 'corte', 'pelo', 'peinado', 'color'],
 	barberia: ['barberia', 'peluqueria', 'corte', 'barba', 'fade'],
 	corte: ['peluqueria', 'barberia', 'corte', 'pelo'],
+	cortar: ['peluqueria', 'barberia', 'corte', 'pelo'],
+	cortarme: ['peluqueria', 'barberia', 'corte', 'pelo'],
 	pelo: ['peluqueria', 'barberia', 'pelo', 'color'],
 	barba: ['barberia', 'barba', 'fade'],
 	fade: ['barberia', 'fade', 'corte'],
@@ -78,7 +80,8 @@ export const SINONIMOS: Record<string, string[]> = {
 	tattoo: ['tatuaje', 'tattoo']
 };
 
-/** Palabras que no aportan ("corte de pelo" no debe buscar "de" en todos los comercios). */
+/** Palabras que no aportan ("corte de pelo" no debe buscar "de") y las de intención ("quiero cortarme el pelo"
+ *  no debe traer "Porque Te Quiero Tanto"). Igual que PALABRAS_VACIAS del backend. */
 const PALABRAS_VACIAS = new Set([
 	'de',
 	'del',
@@ -95,7 +98,10 @@ const PALABRAS_VACIAS = new Set([
 	'y',
 	'o',
 	'a',
-	'al'
+	'al',
+	...'me mi que quiero queria busco buscando necesito donde hay algun alguna alguien cerca abierto abierta hoy ahora comprar hacer hacerme'.split(
+		' '
+	)
 ]);
 
 interface Termino {
@@ -192,4 +198,31 @@ export function coincideBusqueda(
 			(!t.sinonimo &&
 				(etiquetas.some((et) => coincideTermino(et, t)) || coincideTermino(descripcion, t)))
 	);
+}
+
+/** Comercios por página del directorio (el catálogo real tiene miles). */
+export const POR_PAGINA = 24;
+
+/**
+ * Pedido de una página del directorio: se piden POR_PAGINA + 1 para saber si hay más. La misma
+ * consulta sirve para el primer render en el servidor y para la búsqueda en el navegador.
+ */
+export function consultaDirectorio(
+	q: string,
+	rubroId: string,
+	etiquetas: string[],
+	offset: number,
+	geo: { lat: number; lng: number } | null = null
+): string {
+	const params = new URLSearchParams();
+	if (q.trim()) params.set('q', q.trim());
+	if (rubroId) params.set('rubro_id', rubroId);
+	if (etiquetas.length > 0) params.set('etiquetas', etiquetas.join(','));
+	if (geo) {
+		params.set('lat', String(geo.lat));
+		params.set('lng', String(geo.lng));
+	}
+	params.set('limit', String(POR_PAGINA + 1));
+	params.set('offset', String(offset));
+	return `/empresas?${params}`;
 }

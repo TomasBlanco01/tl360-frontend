@@ -3,6 +3,8 @@
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import FormField from '$lib/components/FormField.svelte';
+	import SubirImagen from '$lib/components/SubirImagen.svelte';
+	import { auth } from '$lib/stores/auth.svelte';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 
 	let form = $state({
@@ -41,7 +43,8 @@
 			error = 'Contanos brevemente qué querés difundir (mínimo 10 caracteres).';
 			return;
 		}
-		if (imagen && !/^https?:\/\//i.test(imagen)) {
+		// data: solo aparece en modo mock, donde la imagen subida no sale del navegador.
+		if (imagen && !/^(https?:\/\/|data:image\/)/i.test(imagen)) {
 			error = 'La imagen tiene que ser un enlace que empiece con http:// o https://.';
 			return;
 		}
@@ -157,6 +160,10 @@
 					bind:value={form.imagen}
 					placeholder="https://…"
 				/>
+				<!-- Subir archivos exige cuenta (la difusión en sí se puede pedir sin cuenta). -->
+				{#if auth.user}
+					<SubirImagen etiqueta="o subí una imagen" onsubida={(url) => (form.imagen = url)} />
+				{/if}
 
 				{#if error}
 					<p role="alert" class="text-sm text-danger-600">{error}</p>

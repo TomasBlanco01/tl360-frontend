@@ -7,6 +7,8 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import PublicidadCarousel from '$lib/components/PublicidadCarousel.svelte';
 	import { normalizar } from '$lib/busqueda';
+	import { untrack } from 'svelte';
+	import type { PageProps } from './$types';
 
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import Dumbbell from '@lucide/svelte/icons/dumbbell';
@@ -67,8 +69,11 @@
 		Veterinaria: PawPrint
 	};
 
-	let categorias = $state<Rubro[]>([]);
-	let empresas = $state<Empresa[]>([]);
+	// Lo que vino armado del servidor (SSR); en el navegador no viene y se pide abajo.
+	let { data }: PageProps = $props();
+	const precarga = untrack(() => data);
+	let categorias = $state<Rubro[]>(precarga?.rubros ?? []);
+	let empresas = $state<Empresa[]>(precarga?.empresas ?? []);
 	let query = $state('');
 	// Buscador interno de rubros: hay cientos, así que se filtran mientras se escribe.
 	let filtroRubro = $state('');
@@ -116,11 +121,13 @@
 	});
 
 	$effect(() => {
-		api
-			.get<Rubro[]>('/rubros')
-			.then((res) => (categorias = res))
-			.catch((err) => console.error('Error al obtener categorías:', err));
+		if (!precarga?.rubros)
+			api
+				.get<Rubro[]>('/rubros')
+				.then((res) => (categorias = res))
+				.catch((err) => console.error('Error al obtener categorías:', err));
 
+		if (precarga?.empresas) return;
 		api
 			.get<Empresa[]>('/empresas?limit=6')
 			.then((res) => (empresas = res))
@@ -136,6 +143,14 @@
 		goto(`/comercios?categoria=${categoria.id}`);
 	}
 </script>
+
+<svelte:head>
+	<!-- Cada página pública pone su propia descripción (así no quedan dos en el HTML del servidor). -->
+	<meta
+		name="description"
+		content="Directorio de comercios y servicios de Trenque Lauquen: reservá turnos online y contactá directo por llamada o WhatsApp."
+	/>
+</svelte:head>
 
 <!-- Hero -->
 <section

@@ -1,5 +1,6 @@
 <script lang="ts">
 	// Datos personales y contraseña de la cuenta. Lo usan Mi Cuenta y Mi Negocio.
+	import { goto } from '$app/navigation';
 	import { api, ApiError } from '$lib/api';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -12,6 +13,7 @@
 
 	let nombre = $state(auth.user?.nombre ?? '');
 	let email = $state(auth.user?.email ?? '');
+	let telefono = $state(auth.user?.telefono ?? '');
 	let erroresDatos = $state<Record<string, string>>({});
 	let guardandoDatos = $state(false);
 	let mensajeDatos = $state('');
@@ -24,6 +26,27 @@
 	let guardandoPass = $state(false);
 	let mensajePass = $state('');
 	let errorPass = $state(false);
+
+	// Derecho de supresión (Ley 25.326): la contraseña es la confirmación.
+	let passBaja = $state('');
+	let errorBaja = $state('');
+	let eliminando = $state(false);
+
+	async function eliminarCuenta() {
+		errorBaja = passBaja ? '' : 'Ingresá tu contraseña para confirmar.';
+		if (errorBaja) return;
+		eliminando = true;
+		try {
+			await api.post('/usuarios/yo/eliminar', { password: passBaja });
+			auth.logout();
+			toast.exito('Tu cuenta fue eliminada.');
+			goto('/');
+		} catch (err) {
+			errorBaja = err instanceof ApiError ? err.message : 'No se pudo eliminar la cuenta.';
+		} finally {
+			eliminando = false;
+		}
+	}
 
 	async function guardarDatos() {
 		erroresDatos = {};
@@ -41,11 +64,13 @@
 		try {
 			const perfil = await api.put<Partial<Usuario>>('/usuarios/yo', {
 				nombre: nombre.trim(),
-				email: email.trim()
+				email: email.trim(),
+				telefono: telefono.trim()
 			});
 			auth.actualizar({
 				nombre: perfil.nombre ?? nombre.trim(),
 				email: perfil.email ?? email.trim(),
+				telefono: perfil.telefono ?? (telefono.trim() || null),
 				...(perfil.email_verificado !== undefined && {
 					email_verificado: perfil.email_verificado
 				})
@@ -106,9 +131,7 @@
 	<h2 id="mis-datos" class="sr-only">Mis datos</h2>
 	<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
 		<Card class="p-5">
-			<h3 class="mb-3 text-sm font-semibold text-gray-700 dark:text-gray-200">
-				Datos personales
-			</h3>
+			<h3 class="mb-3 text-sm font-semibold text-gray-700 dark:text-gray-200">Datos personales</h3>
 			<form
 				novalidate
 				onsubmit={(e) => {
@@ -125,6 +148,12 @@
 					bind:value={email}
 					error={erroresDatos.email}
 				/>
+				<div>
+					<FormField label="Teléfono (opcional)" type="tel" bind:value={telefono} />
+					<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+						Solo lo ven los comercios donde reservás, para recordarte el turno por WhatsApp.
+					</p>
+				</div>
 				{#if mensajeDatos}
 					<p class="text-sm {errorDatos ? 'text-danger-600' : 'text-success-600'}">
 						{mensajeDatos}
@@ -185,5 +214,35 @@
 				</div>
 			</form>
 		</Card>
+		{#if !auth.isSuperAdmin}
+			<Card class="p-5">
+				<h3 class="mb-1 text-sm font-semibold text-danger-600">Eliminar mi cuenta</h3>
+				<p class="mb-3 text-sm text-gray-500 dark:text-gray-400">
+					Se cancelan tus turnos próximos y se borran tus datos, calificaciones y favoritos. No se
+					puede deshacer.
+				</p>
+				<form
+					novalidate
+					onsubmit={(e) => {
+						e.preventDefault();
+						eliminarCuenta();
+					}}
+					class="flex flex-col gap-3"
+				>
+					<FormField
+						label="Contraseña para confirmar"
+						type="password"
+						required
+						bind:value={passBaja}
+						error={errorBaja}
+					/>
+					<div>
+						<Button type="submit" variant="danger" size="sm" disabled={eliminando}>
+							{eliminando ? 'Eliminando...' : 'Eliminar mi cuenta'}
+						</Button>
+					</div>
+				</form>
+			</Card>
+		{/if}
 	</div>
 </section>

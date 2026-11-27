@@ -22,13 +22,15 @@ const DOMINGO = '2026-10-18';
 interface Config {
 	comercio?: Record<string, unknown>;
 	horarios?: Record<string, string[]>;
-	ocupados?: { hora: string }[];
+	ocupados?: Record<string, unknown>[];
+	oferta?: Record<string, unknown>;
 }
 
 function backend({
 	comercio = {},
 	horarios = { Martes: ['09:00-10:00', '16:00-17:00'] },
-	ocupados = []
+	ocupados = [],
+	oferta = { servicios: [], profesionales: [] }
 }: Config = {}) {
 	get.mockImplementation(async (url: string) => {
 		if (url === '/empresas/2700')
@@ -41,6 +43,7 @@ function backend({
 			});
 		if (url === '/empresas/horarios/2700') return horarios;
 		if (url.startsWith('/turnos/ocupados')) return ocupados;
+		if (url === '/empresas/2700/servicios') return oferta;
 		return [];
 	});
 }
@@ -152,6 +155,42 @@ describe('reservar turno', () => {
 		expect(screen.getByRole('link', { name: 'Ver mis turnos' })).toHaveAttribute('href', '/cuenta');
 	});
 
+	it('con servicios y profesionales, los horarios dependen de la duración y de quién atiende', async () => {
+		backend({
+			oferta: {
+				servicios: [{ id: 1, nombre: 'Color', duracion_min: 60, precio: 9000 }],
+				profesionales: [
+					{ id: 5, nombre: 'Ana' },
+					{ id: 6, nombre: 'Beto' }
+				]
+			},
+			ocupados: [{ hora: '09:00', duracion_min: 30, profesional_id: 5 }]
+		});
+		post.mockResolvedValue({ id: 1 });
+		render(Reservar);
+		await screen.findByText('CRIA Centro');
+		await elegirFecha(MARTES);
+		expect(await screen.findByText('Elegí un servicio para ver los horarios.')).toBeInTheDocument();
+
+		await userEvent.selectOptions(screen.getByLabelText(/Servicio/), 'Color · 60 min · $9.000');
+		// 60 min: en la franja de 09 a 10 solo entra el de las 09:00; Beto está libre.
+		await vi.waitFor(() => expect(horas()).toEqual(['09:00', '16:00']));
+		expect(screen.getByRole('button', { name: '09:00' })).toBeEnabled();
+		await userEvent.selectOptions(screen.getByLabelText('Profesional'), 'Ana');
+		expect(screen.getByRole('button', { name: '09:00' })).toBeDisabled();
+
+		await userEvent.click(screen.getByRole('button', { name: '16:00' }));
+		expect(screen.getByText(/Color \(60 min\)/)).toHaveTextContent('con Ana');
+		await userEvent.click(screen.getByRole('button', { name: 'Confirmar reserva' }));
+		expect(post).toHaveBeenCalledWith('/turnos/reservar', {
+			empresa_id: 2700,
+			fecha: MARTES,
+			hora: '16:00',
+			servicio_id: 1,
+			profesional_id: 5
+		});
+	});
+
 	it('si otro cliente se quedó con el horario (409), muestra el aviso y permite elegir otro', async () => {
 		post.mockRejectedValue(new ApiError(409, 'Turno ya ocupado'));
 		render(Reservar);
@@ -163,9 +202,7 @@ describe('reservar turno', () => {
 		expect(await screen.findByText('Turno ya ocupado')).toBeInTheDocument();
 		expect(screen.queryByText('¡Turno reservado!')).not.toBeInTheDocument();
 		// Sin botón "Elegir otro horario": la confirmación queda apilada y se elige otro slot directo.
-		expect(
-			screen.queryByRole('button', { name: 'Elegir otro horario' })
-		).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Elegir otro horario' })).not.toBeInTheDocument();
 		expect(screen.getByText('Vas a reservar:')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Confirmar reserva' })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole('button', { name: '09:30' }));

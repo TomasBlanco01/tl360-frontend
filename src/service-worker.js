@@ -65,7 +65,7 @@ self.addEventListener('fetch', (event) => {
 
 // RNF-04: notificaciones push (recordatorios de turnos y avisos del comercio/superadmin).
 self.addEventListener('push', (event) => {
-	let datos = {};
+	let datos;
 	try {
 		datos = event.data ? event.data.json() : {};
 	} catch {

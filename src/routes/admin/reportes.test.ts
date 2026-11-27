@@ -91,4 +91,19 @@ describe('reportes en el panel de administración', () => {
 		await abrir();
 		expect(await screen.findByText('Error interno')).toBeInTheDocument();
 	});
+	it('un reclamo de titularidad se aprueba desde la bandeja', async () => {
+		const reclamo = {
+			...REPORTES[0],
+			id: 12,
+			usuario_nombre: 'Ana',
+			descripcion: 'Soy la dueña',
+			es_reclamo: true
+		};
+		get.mockImplementation(async (url: string) => (url === '/reportes' ? [reclamo] : []));
+		await abrir();
+		expect(await screen.findByText('Lo reclama Ana')).toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Aprobar reclamo' }));
+		await vi.waitFor(() => expect(put).toHaveBeenCalledWith('/reportes/12/aprobar-reclamo'));
+		await vi.waitFor(() => expect(screen.queryByText('Soy la dueña')).not.toBeInTheDocument());
+	});
 });

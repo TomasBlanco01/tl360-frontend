@@ -108,6 +108,12 @@
 			.sort((a, b) => (b.fecha + b.hora).localeCompare(a.fecha + a.hora))
 	);
 	const visibles = $derived(subTab === 'proximos' ? turnosProximos : turnosPasados);
+	// RF-13: el sistema pide la calificación del último turno pasado que falta calificar.
+	const porCalificar = $derived(
+		turnosPasados.find(
+			(t) => (t.estado === 'confirmado' || t.estado === 'completado') && !t.calificado
+		)
+	);
 
 	function enlaceTurno(t: MiTurno): string {
 		if (t.empresa_slug) return `/comercios/${t.empresa_slug}`;
@@ -135,7 +141,6 @@
 				return { texto: 'Confirmado', tone: 'brand' };
 		}
 	}
-
 </script>
 
 <div class="mx-auto max-w-4xl px-4 py-8">
@@ -149,6 +154,16 @@
 
 	<div class="mt-6">
 		{#if tab === 'turnos'}
+			{#if porCalificar}
+				<Card class="mb-4 flex flex-wrap items-center justify-between gap-3 p-4">
+					<p class="text-sm text-gray-700 dark:text-gray-200">
+						¿Cómo te fue en <strong>{porCalificar.empresa_nombre}</strong> el {formatearFecha(
+							porCalificar.fecha
+						)}? Tu opinión ayuda a otros vecinos.
+					</p>
+					<Button size="sm" href={`${enlaceTurno(porCalificar)}#opiniones`}>Calificar</Button>
+				</Card>
+			{/if}
 			<!-- 2.6 Sub-pestañas de historial (RF-09) -->
 			<div
 				class="mb-4 inline-flex rounded-full border border-gray-200 bg-white p-1 dark:border-gray-700 dark:bg-gray-900"
@@ -196,6 +211,13 @@
 							>
 								{turno.empresa_nombre || 'Sin empresa'}
 							</a>
+							{#if turno.servicio || turno.profesional}
+								<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+									{[turno.servicio, turno.profesional && `con ${turno.profesional}`]
+										.filter(Boolean)
+										.join(' · ')}
+								</p>
+							{/if}
 							<p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
 								{formatearFecha(turno.fecha)}
 							</p>

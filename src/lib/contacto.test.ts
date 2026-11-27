@@ -24,6 +24,11 @@ describe('enlaces', () => {
 	it('WhatsApp usa wa.me con el número internacional', () => {
 		expect(enlaceWhatsApp('2392411234')).toBe('https://wa.me/5492392411234');
 	});
+	it('WhatsApp con texto lo deja escrito en el chat', () => {
+		expect(enlaceWhatsApp('2392411234', 'Hola Ana! 10:00 hs')).toBe(
+			'https://wa.me/5492392411234?text=Hola%20Ana!%2010%3A00%20hs'
+		);
+	});
 	it('la llamada usa tel: solo con dígitos', () => {
 		expect(enlaceLlamada('(2392) 41-1234')).toBe('tel:2392411234');
 	});

@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { estaAbiertoAhora, FERIADOS, generarSlots, nombreDia, slotsDelDia } from './turnos';
+import {
+	estaAbiertoAhora,
+	FERIADOS,
+	generarSlots,
+	horaLibre,
+	nombreDia,
+	slotsDelDia
+} from './turnos';
 
 describe('nombreDia', () => {
 	it('devuelve el día de la semana en español', () => {
@@ -117,5 +124,32 @@ describe('estaAbiertoAhora', () => {
 	it('sin horarios para hoy está cerrado', () => {
 		abrir(10, 0);
 		expect(estaAbiertoAhora({})).toBe(false);
+	});
+});
+
+describe('servicios y profesionales', () => {
+	it('un servicio largo tiene que terminar antes del cierre, con la grilla del comercio', () => {
+		expect(generarSlots('09:00-12:00', 30, 90)).toEqual(['09:00', '09:30', '10:00', '10:30']);
+	});
+	const ocupados = [
+		{ hora: '09:00', duracion_min: 90, profesional_id: 1 },
+		{ hora: '10:00', duracion_min: 30, profesional_id: 2 }
+	];
+	it('cada profesional tiene su agenda y un turno ocupa toda su duración', () => {
+		expect(horaLibre('10:00', 30, ocupados, [1])).toBe(false);
+		expect(horaLibre('10:30', 30, ocupados, [1])).toBe(true);
+		expect(horaLibre('09:30', 30, ocupados, [2])).toBe(true);
+		expect(horaLibre('09:30', 60, ocupados, [2])).toBe(false);
+	});
+	it('sin preferencia alcanza con que alguno esté libre', () => {
+		expect(horaLibre('10:00', 30, ocupados, [1, 2])).toBe(false);
+		expect(horaLibre('09:00', 30, ocupados, [1, 2])).toBe(true);
+	});
+	it('sin profesionales, o con un turno sin profesional, se ocupa el comercio entero', () => {
+		expect(horaLibre('10:00', 30, ocupados, [null])).toBe(false);
+		expect(horaLibre('11:00', 30, ocupados, [null])).toBe(true);
+		expect(
+			horaLibre('11:00', 30, [{ hora: '11:00', duracion_min: 30, profesional_id: null }], [1, 2])
+		).toBe(false);
 	});
 });

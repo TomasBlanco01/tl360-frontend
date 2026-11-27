@@ -17,6 +17,15 @@
 			href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
 			rel="stylesheet"
 		/>
+		<script>
+			// Las páginas públicas llegan armadas del servidor: el modo oscuro se aplica antes de pintar.
+			// shortcut: el color de acento elegido se aplica recién al cargar la app (destello breve);
+			// si molesta, guardar la escala calculada en localStorage y aplicarla acá también.
+			try {
+				if (JSON.parse(localStorage.getItem('tl360-theme') || '{}').mode === 'dark')
+					document.documentElement.dataset.theme = 'dark';
+			} catch {}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

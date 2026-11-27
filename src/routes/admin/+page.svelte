@@ -18,6 +18,7 @@
 	import { validateForm, required, email, passwordSegura } from '$lib/validation';
 	import BuscadorAsync, { type OpcionBuscador } from '$lib/components/BuscadorAsync.svelte';
 	import SelectorRubro from '$lib/components/SelectorRubro.svelte';
+	import SubirImagen from '$lib/components/SubirImagen.svelte';
 	import RequisitosPassword from '$lib/components/RequisitosPassword.svelte';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -136,6 +137,18 @@
 			toast.exito('Reporte marcado como resuelto.');
 		} catch (err) {
 			errorReportes = err instanceof ApiError ? err.message : 'No se pudo resolver el reporte.';
+			toast.error(errorReportes);
+		}
+	}
+
+	async function aprobarReclamo(id: number) {
+		errorReportes = '';
+		try {
+			await api.put(`/reportes/${id}/aprobar-reclamo`);
+			reportes = reportes.filter((r) => r.id !== id);
+			toast.exito('Reclamo aprobado: el comercio ya tiene dueño.');
+		} catch (err) {
+			errorReportes = err instanceof ApiError ? err.message : 'No se pudo aprobar el reclamo.';
 			toast.error(errorReportes);
 		}
 	}
@@ -1557,6 +1570,10 @@
 						placeholder="https://..."
 						bind:value={nuevaPub.url_imagen}
 					/>
+					<SubirImagen
+						etiqueta="o subí una imagen"
+						onsubida={(url) => (nuevaPub.url_imagen = url)}
+					/>
 				</div>
 				<div class="mt-3 flex flex-wrap items-center gap-3">
 					<Button disabled={guardandoPub} onclick={crearPublicidad}>Publicar</Button>
@@ -1692,6 +1709,10 @@
 						<FormField label="Título" required bind:value={nuevaDifusion.titulo} />
 						<FormField label="Descripción" required bind:value={nuevaDifusion.descripcion} />
 						<FormField label="URL de imagen (opcional)" bind:value={nuevaDifusion.url_imagen} />
+						<SubirImagen
+							etiqueta="o subí una imagen"
+							onsubida={(url) => (nuevaDifusion.url_imagen = url)}
+						/>
 						{#if errorNuevaDifusion}
 							<p class="text-sm text-danger-600">{errorNuevaDifusion}</p>
 						{/if}
@@ -1875,17 +1896,26 @@
 									>
 									<p class="text-sm text-gray-700 dark:text-gray-300">{r.descripcion}</p>
 									<p class="text-xs text-gray-400 dark:text-gray-500">
-										Reportado por {r.usuario_nombre ?? 'un usuario eliminado'}
+										{r.es_reclamo ? 'Lo reclama' : 'Reportado por'}
+										{r.usuario_nombre ?? 'un usuario eliminado'}
 									</p>
 								</div>
 								<div class="flex shrink-0 gap-2">
+									{#if r.es_reclamo}
+										<button
+											class="shrink-0 text-sm font-semibold text-success-600 hover:underline"
+											onclick={() => aprobarReclamo(r.id)}
+										>
+											Aprobar reclamo
+										</button>
+									{/if}
 									<button
 										class="shrink-0 text-sm font-semibold text-brand-600 hover:underline dark:text-brand-400"
 										onclick={() => resolverReporte(r.id)}
 									>
-										Marcar resuelto
+										{r.es_reclamo ? 'Descartar' : 'Marcar resuelto'}
 									</button>
-									<Badge tone="neutral">Reporte</Badge>
+									<Badge tone="neutral">{r.es_reclamo ? 'Reclamo' : 'Reporte'}</Badge>
 								</div>
 							</li>
 						{/each}

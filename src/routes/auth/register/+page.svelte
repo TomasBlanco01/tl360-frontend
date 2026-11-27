@@ -127,6 +127,10 @@
 			<Button type="submit" size="lg" disabled={loading} class="mt-1 w-full">
 				{loading ? 'Creando cuenta...' : 'Registrarse'}
 			</Button>
+			<p class="text-center text-xs text-gray-500 dark:text-gray-400">
+				Al registrarte aceptás la
+				<a href="/privacidad" class="underline">política de privacidad</a>.
+			</p>
 		</form>
 
 		<p class="mt-5 text-center text-sm text-gray-600 dark:text-gray-400">

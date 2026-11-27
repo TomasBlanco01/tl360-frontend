@@ -319,4 +319,59 @@ describe('ficha del comercio', () => {
 			expect(screen.getByRole('button', { name: 'Marcar como favorito' })).toHaveTextContent('♥');
 		});
 	});
+	describe('reclamar el comercio', () => {
+		const post = api.post as ReturnType<typeof vi.fn>;
+		it('una cuenta de comercio pide la titularidad de una ficha sin dueño', async () => {
+			post.mockResolvedValue({ message: 'Pedido enviado. Te avisamos cuando lo revisemos.' });
+			auth.login('t', { id: 50, nombre: 'Ana', email: 'a@b.com', rol: 'admin' });
+			await cargarFicha();
+			await userEvent.click(screen.getByRole('button', { name: '¿Es tu comercio? Reclamalo' }));
+			await userEvent.type(
+				screen.getByRole('textbox', { name: 'Cómo comprobar que sos el dueño' }),
+				'Llamen al local'
+			);
+			await userEvent.click(screen.getByRole('button', { name: 'Enviar pedido' }));
+			expect(post).toHaveBeenCalledWith('/empresas/7/reportes', {
+				descripcion: 'Llamen al local',
+				reclamo: true
+			});
+			expect(
+				await screen.findByText('Pedido enviado. Te avisamos cuando lo revisemos.')
+			).toBeInTheDocument();
+		});
+		it('no se ofrece si ya tiene dueño ni a un cliente', async () => {
+			backend({ usuario_id: 99 });
+			auth.login('t', { id: 50, nombre: 'Ana', email: 'a@b.com', rol: 'admin' });
+			const vista = render(Ficha);
+			await screen.findByRole('heading', { name: 'Estilo Urbano' });
+			expect(screen.queryByRole('button', { name: /Reclamalo/ })).toBeNull();
+			vista.unmount();
+			backend();
+			auth.login('t', { id: 51, nombre: 'Cli', email: 'c@b.com', rol: 'cliente' });
+			render(Ficha);
+			await screen.findByRole('heading', { name: 'Estilo Urbano' });
+			expect(screen.queryByRole('button', { name: /Reclamalo/ })).toBeNull();
+		});
+	});
+});
+
+describe('servicios del comercio', () => {
+	it('lista cada servicio con su duración, su precio y quiénes atienden', async () => {
+		const base = get.getMockImplementation() as (url: string) => Promise<unknown>;
+		get.mockImplementation(async (url: string) =>
+			url === '/empresas/7/servicios'
+				? {
+						servicios: [{ id: 1, nombre: 'Color', duracion_min: 90, precio: 15000 }],
+						profesionales: [
+							{ id: 2, nombre: 'Ana' },
+							{ id: 3, nombre: 'Beto' }
+						]
+					}
+				: base(url)
+		);
+		await cargarFicha();
+		expect(await screen.findByText('Servicios')).toBeInTheDocument();
+		expect(screen.getByText('Color').closest('li')).toHaveTextContent('Color · 90 min $15.000');
+		expect(screen.getByText('Atienden: Ana, Beto')).toBeInTheDocument();
+	});
 });

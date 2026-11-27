@@ -1,3 +1,5 @@
+import type { Ocupado } from './types';
+
 export const FERIADOS = [
 	'2025-01-01',
 	'2025-02-12',
@@ -50,15 +52,19 @@ export function agruparHorarios(horarios: Record<string, string[]>): GrupoHorari
 	}));
 }
 
-/** Horarios de una franja "HH:MM-HH:MM": arrancan al inicio y avanzan de a `pasoMin`; el último debe terminar antes del cierre. */
-export function generarSlots(rango: string, pasoMin = 30): string[] {
+const aMin = (hora: string) => {
+	const [h, m] = hora.split(':').map(Number);
+	return h * 60 + m;
+};
+
+/**
+ * Horarios de una franja "HH:MM-HH:MM": arrancan al inicio y avanzan de a `pasoMin`; el turno
+ * (que dura `duracionMin`, la del servicio elegido) debe terminar antes del cierre.
+ */
+export function generarSlots(rango: string, pasoMin = 30, duracionMin = pasoMin): string[] {
 	const [inicio, fin] = rango.split('-');
-	const aMin = (hora: string) => {
-		const [h, m] = hora.split(':').map(Number);
-		return h * 60 + m;
-	};
 	const slots: string[] = [];
-	for (let m = aMin(inicio); m + pasoMin <= aMin(fin); m += pasoMin) {
+	for (let m = aMin(inicio); m + duracionMin <= aMin(fin); m += pasoMin) {
 		slots.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
 	}
 	return slots;
@@ -71,7 +77,8 @@ export function generarSlots(rango: string, pasoMin = 30): string[] {
 export function slotsDelDia(
 	fechaISO: string,
 	horarios: Record<string, string[]>,
-	pasoMin = 30
+	pasoMin = 30,
+	duracionMin = pasoMin
 ): string[] {
 	if (!fechaISO) return [];
 
@@ -80,7 +87,7 @@ export function slotsDelDia(
 
 	const rangos = horarios[dia] || [];
 	let todos: string[] = [];
-	rangos.forEach((r) => (todos = [...todos, ...generarSlots(r, pasoMin)]));
+	rangos.forEach((r) => (todos = [...todos, ...generarSlots(r, pasoMin, duracionMin)]));
 
 	const ahora = new Date();
 	const hoyISO = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')}`;
@@ -90,6 +97,30 @@ export function slotsDelDia(
 	}
 
 	return todos;
+}
+
+/**
+ * Si un turno de `duracionMin` que empieza a `hora` entra en la agenda de alguno de los
+ * `profesionales` (null = el comercio no tiene profesionales). Un turno ocupado pisa la agenda de
+ * su profesional; si no tiene, la de todos. Es la misma cuenta que hace el backend al reservar.
+ */
+export function horaLibre(
+	hora: string,
+	duracionMin: number,
+	ocupados: Ocupado[],
+	profesionales: (number | null)[]
+): boolean {
+	const ini = aMin(hora);
+	const fin = ini + duracionMin;
+	return profesionales.some(
+		(p) =>
+			!ocupados.some(
+				(o) =>
+					(p === null || o.profesional_id === null || o.profesional_id === p) &&
+					aMin(o.hora) < fin &&
+					ini < aMin(o.hora) + o.duracion_min
+			)
+	);
 }
 
 /** Determina si un comercio está abierto ahora mismo, según sus horarios semanales. */

@@ -17,7 +17,7 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 	const headers = new Headers(options.headers);
-	if (options.body) headers.set('Content-Type', 'application/json');
+	if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
 	if (auth.token) headers.set('Authorization', `Bearer ${auth.token}`);
 
 	const res = USE_MOCK
@@ -44,6 +44,9 @@ export const api = {
 			method: 'POST',
 			body: data !== undefined ? JSON.stringify(data) : undefined
 		}),
+	/** Sube un archivo tal cual (por ejemplo, una imagen ya comprimida). */
+	subir: <T>(path: string, archivo: Blob) =>
+		request<T>(path, { method: 'POST', body: archivo, headers: { 'Content-Type': archivo.type } }),
 	put: <T>(path: string, data?: unknown) =>
 		request<T>(path, { method: 'PUT', body: JSON.stringify(data) }),
 	delete: <T>(path: string, data?: unknown) =>

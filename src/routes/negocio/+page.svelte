@@ -14,6 +14,8 @@
 		Rubro,
 		Empresa,
 		HorariosPorDia,
+		Ocupado,
+		Oferta,
 		Resena,
 		RedSocial,
 		TelefonoEmpresa,
@@ -31,10 +33,11 @@
 		email as emailRule
 	} from '$lib/validation';
 	import { cacheHorarios } from '$lib/horarios-cache';
-	import { DIAS_ORDEN, slotsDelDia } from '$lib/turnos';
+	import { DIAS_ORDEN, horaLibre, slotsDelDia } from '$lib/turnos';
 	import { CATALOGO_ETIQUETAS, aEtiquetaCanoncia, normalizarEtiqueta } from '$lib/etiquetas';
 	import SelectorRubro from '$lib/components/SelectorRubro.svelte';
-	import { separarTelefono } from '$lib/contacto';
+	import SubirImagen from '$lib/components/SubirImagen.svelte';
+	import { enlaceWhatsApp, separarTelefono } from '$lib/contacto';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -407,6 +410,49 @@
 			.get<HorariosPorDia>(`/empresas/horarios/${empresaId}`)
 			.then((h) => (horarios = h))
 			.catch((err) => console.error(err));
+		api
+			.get<Oferta>(`/empresas/${empresaId}/servicios`)
+			.then(
+				(o) => (oferta = { servicios: o?.servicios ?? [], profesionales: o?.profesionales ?? [] })
+			)
+			.catch((err) => console.error(err));
+	}
+
+	// ---------- Servicios y profesionales ----------
+	let oferta = $state<Oferta>({ servicios: [], profesionales: [] });
+	let guardandoOferta = $state(false);
+	let mensajeOferta = $state('');
+
+	async function guardarOferta() {
+		if (!miEmpresa) return;
+		mensajeOferta = '';
+		const sinNombre = [...oferta.servicios, ...oferta.profesionales].some((x) => !x.nombre.trim());
+		const malaDuracion = oferta.servicios.find(
+			(s) => !(Number(s.duracion_min) >= 5 && Number(s.duracion_min) <= 480)
+		);
+		if (sinNombre) mensajeOferta = 'Completá el nombre de cada servicio y profesional.';
+		else if (malaDuracion)
+			mensajeOferta = `La duración de "${malaDuracion.nombre}" debe estar entre 5 y 480 minutos.`;
+		if (mensajeOferta) return;
+		guardandoOferta = true;
+		try {
+			oferta = await api.put<Oferta>(`/empresas/${miEmpresa.id}/servicios`, {
+				servicios: oferta.servicios.map((s) => ({
+					...s,
+					nombre: s.nombre.trim(),
+					duracion_min: Number(s.duracion_min),
+					precio: s.precio ?? null
+				})),
+				profesionales: oferta.profesionales.map((p) => ({ ...p, nombre: p.nombre.trim() }))
+			});
+			mensajeOferta = 'Servicios y profesionales guardados.';
+			toast.exito(mensajeOferta);
+		} catch (err) {
+			mensajeOferta = err instanceof ApiError ? err.message : 'No se pudieron guardar.';
+			toast.error(mensajeOferta);
+		} finally {
+			guardandoOferta = false;
+		}
 	}
 
 	function agregarRango(dia: string) {
@@ -492,19 +538,47 @@
 	// RF-04: turno de mostrador. El comercio lo agenda para alguien sin cuenta (por teléfono o en
 	// el local); queda con origen 'mostrador' y comparte la grilla con las reservas online.
 	let agendando = $state(false);
-	const turnoManualVacio = () => ({ fecha: hoyISO(), hora: '', nombre: '', email: '', nota: '' });
+	const turnoManualVacio = () => ({
+		fecha: hoyISO(),
+		hora: '',
+		nombre: '',
+		email: '',
+		telefono: '',
+		nota: '',
+		servicio_id: null as number | null,
+		profesional_id: null as number | null
+	});
 	let turnoManual = $state(turnoManualVacio());
 	let erroresTurnoManual = $state<Record<string, string>>({});
 	let guardandoTurnoManual = $state(false);
 
 	// Solo se ofrecen los horarios libres de la grilla del comercio (los mismos que ve el cliente):
 	// así no se pueden agendar dos turnos a la misma hora ni fuera del horario de atención.
-	let ocupadosManual = $state<string[]>([]);
+	let ocupadosManual = $state<Ocupado[]>([]);
 	let cargandoOcupados = $state(false);
-	const slotsManual = $derived(
-		slotsDelDia(turnoManual.fecha, horarios, Number(form.duracion_turno_min) || 30)
+	const pasoManual = $derived(Number(form.duracion_turno_min) || 30);
+	const duracionManual = $derived(
+		oferta.servicios.find((s) => s.id === turnoManual.servicio_id)?.duracion_min ?? pasoManual
 	);
-	const libresManual = $derived(slotsManual.filter((h) => !ocupadosManual.includes(h)));
+	const candidatosManual = $derived(
+		turnoManual.profesional_id != null
+			? [turnoManual.profesional_id]
+			: oferta.profesionales.length > 0
+				? oferta.profesionales.map((p) => p.id!)
+				: [null]
+	);
+	const slotsManual = $derived(
+		slotsDelDia(turnoManual.fecha, horarios, pasoManual, duracionManual)
+	);
+	const libresManual = $derived(
+		slotsManual.filter((h) => horaLibre(h, duracionManual, ocupadosManual, candidatosManual))
+	);
+	// Lo que va a ocupar el turno que se está agendando (para marcarlo sin volver a pedir la agenda).
+	const ocupadoManual = (): Ocupado => ({
+		hora: turnoManual.hora,
+		duracion_min: duracionManual,
+		profesional_id: turnoManual.profesional_id
+	});
 
 	$effect(() => {
 		if (!agendando || !miEmpresa || !turnoManual.fecha) return;
@@ -513,10 +587,14 @@
 		let vigente = true;
 		cargandoOcupados = true;
 		api
-			.get<{ hora: string }[]>(`/turnos/ocupados?empresa_id=${id}&fecha=${fecha}`)
+			.get<Partial<Ocupado>[]>(`/turnos/ocupados?empresa_id=${id}&fecha=${fecha}`)
 			.then((res) => {
 				if (!vigente) return;
-				ocupadosManual = res.map((t) => t.hora.slice(0, 5));
+				ocupadosManual = res.map((t) => ({
+					hora: t.hora!.slice(0, 5),
+					duracion_min: t.duracion_min ?? pasoManual,
+					profesional_id: t.profesional_id ?? null
+				}));
 				// Si la hora elegida dejó de estar libre (u otro día), se vuelve a elegir.
 				if (turnoManual.hora && !libresManual.includes(turnoManual.hora)) turnoManual.hora = '';
 			})
@@ -529,12 +607,16 @@
 
 	async function agendarTurnoManual() {
 		if (!miEmpresa) return;
-		erroresTurnoManual = validateForm(turnoManual, {
-			fecha: [required()],
-			hora: [required()],
-			nombre: [required()],
-			email: [emailRule()]
-		});
+		const { fecha, hora, nombre, email } = turnoManual;
+		erroresTurnoManual = validateForm(
+			{ fecha, hora, nombre, email },
+			{
+				fecha: [required()],
+				hora: [required()],
+				nombre: [required()],
+				email: [emailRule()]
+			}
+		);
 		if (turnoManual.nota.trim().length > 300)
 			erroresTurnoManual = { ...erroresTurnoManual, nota: 'Hasta 300 caracteres.' };
 		if (Object.keys(erroresTurnoManual).length > 0) return;
@@ -545,10 +627,15 @@
 				hora: turnoManual.hora,
 				cliente_nombre: turnoManual.nombre.trim(),
 				cliente_email: turnoManual.email.trim() || undefined,
-				nota: turnoManual.nota.trim() || undefined
+				cliente_telefono: turnoManual.telefono.trim() || undefined,
+				nota: turnoManual.nota.trim() || undefined,
+				...(turnoManual.servicio_id != null && { servicio_id: turnoManual.servicio_id }),
+				...(turnoManual.profesional_id != null && {
+					profesional_id: turnoManual.profesional_id
+				})
 			});
 			toast.exito('Turno agendado.');
-			ocupadosManual = [...ocupadosManual, turnoManual.hora];
+			ocupadosManual = [...ocupadosManual, ocupadoManual()];
 			turnoManual = turnoManualVacio();
 			agendando = false;
 			// Vaciar la lista alcanza: el $effect de la solapa la vuelve a pedir una sola vez.
@@ -556,7 +643,7 @@
 		} catch (err) {
 			// 409: alguien reservó ese horario mientras se completaba el formulario.
 			if (err instanceof ApiError && err.status === 409) {
-				ocupadosManual = [...ocupadosManual, turnoManual.hora];
+				ocupadosManual = [...ocupadosManual, ocupadoManual()];
 				turnoManual.hora = '';
 			}
 			toast.error(err instanceof ApiError ? err.message : 'No se pudo agendar el turno.');
@@ -588,6 +675,12 @@
 			month: 'long'
 		});
 	}
+
+	const recordatorioWhatsApp = (t: TurnoRecibido) =>
+		enlaceWhatsApp(
+			t.cliente_telefono!,
+			`¡Hola ${t.cliente_nombre}! Te recordamos tu turno en ${miEmpresa?.nombre} el ${formatearFecha(t.fecha)} a las ${t.hora.slice(0, 5)} hs.`
+		);
 
 	// ---------- Resumen de actividad (se calcula a pedido y se descarga en PDF) ----------
 	let resumen = $state<ResumenComercio | null>(null);
@@ -1179,7 +1272,7 @@
 							<div>
 								{@render seccion(
 									'Fotos del local',
-									'Pegá la URL de cada foto (mismo formato que la imagen de una publicidad).'
+									'Subí fotos desde tu celular o compu (las achicamos para que carguen rápido) o pegá la URL de una que ya esté en internet.'
 								)}
 								<div class="flex flex-col gap-2">
 									{#each fotos as _, i (i)}
@@ -1201,13 +1294,19 @@
 										</div>
 									{/each}
 								</div>
-								<button
-									type="button"
-									class="mt-2 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
-									onclick={agregarFoto}
-								>
-									+ agregar foto
-								</button>
+								<div class="mt-2 flex gap-4">
+									<SubirImagen
+										etiqueta="+ subir foto"
+										onsubida={(url) => (fotos = [...fotos.filter((f) => f.trim()), url])}
+									/>
+									<button
+										type="button"
+										class="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+										onclick={agregarFoto}
+									>
+										+ pegar URL
+									</button>
+								</div>
 							</div>
 						</section>
 
@@ -1371,6 +1470,99 @@
 						</Button>
 					</div>
 				</Card>
+
+				<Card class="mt-4 p-0">
+					<div class="border-b border-gray-100 px-4 py-4 sm:px-6 dark:border-gray-800">
+						<p class="text-base font-bold text-gray-800 dark:text-gray-100">
+							Servicios y profesionales
+						</p>
+						<p class="text-xs text-gray-400 dark:text-gray-500">
+							Opcional. Cada servicio ocupa su duración en la agenda (un color, 90 min). Si cargás
+							profesionales, cada uno tiene su propia agenda y el cliente elige con quién.
+						</p>
+					</div>
+					<div class="grid grid-cols-1 gap-x-8 gap-y-5 px-4 py-5 sm:px-6 md:grid-cols-2">
+						<div>
+							<p class="text-sm font-semibold text-gray-700 dark:text-gray-200">Servicios</p>
+							{#each oferta.servicios as s, i (i)}
+								<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
+									<input
+										placeholder="Corte"
+										aria-label="Nombre del servicio {i + 1}"
+										bind:value={s.nombre}
+										class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+									/>
+									<input
+										type="number"
+										min="5"
+										max="480"
+										step="5"
+										aria-label="Duración del servicio {i + 1} en minutos"
+										bind:value={s.duracion_min}
+										class="w-20 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+									/>
+									<span class="text-xs text-gray-400">min</span>
+									<input
+										type="number"
+										min="0"
+										placeholder="$ precio"
+										aria-label="Precio del servicio {i + 1}"
+										bind:value={s.precio}
+										class="w-24 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+									/>
+									<button
+										class="text-xs text-danger-600 hover:underline"
+										onclick={() => oferta.servicios.splice(i, 1)}
+									>
+										Quitar
+									</button>
+								</div>
+							{/each}
+							<button
+								class="mt-1 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+								onclick={() =>
+									oferta.servicios.push({ nombre: '', duracion_min: pasoManual, precio: null })}
+							>
+								+ agregar servicio
+							</button>
+						</div>
+						<div>
+							<p class="text-sm font-semibold text-gray-700 dark:text-gray-200">Profesionales</p>
+							{#each oferta.profesionales as p, i (i)}
+								<div class="mt-1 flex items-center gap-2 text-sm">
+									<input
+										placeholder="Nombre"
+										aria-label="Nombre del profesional {i + 1}"
+										bind:value={p.nombre}
+										class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+									/>
+									<button
+										class="text-xs text-danger-600 hover:underline"
+										onclick={() => oferta.profesionales.splice(i, 1)}
+									>
+										Quitar
+									</button>
+								</div>
+							{/each}
+							<button
+								class="mt-1 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+								onclick={() => oferta.profesionales.push({ nombre: '' })}
+							>
+								+ agregar profesional
+							</button>
+						</div>
+					</div>
+					<div
+						class="flex flex-wrap items-center justify-between gap-3 rounded-b-card border-t border-gray-100 px-4 py-3 sm:px-6 dark:border-gray-800"
+					>
+						<p class="text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
+							{mensajeOferta || 'Quitar uno no afecta los turnos que ya tiene tomados.'}
+						</p>
+						<Button disabled={guardandoOferta} onclick={guardarOferta}>
+							{guardandoOferta ? 'Guardando...' : 'Guardar servicios'}
+						</Button>
+					</div>
+				</Card>
 			{/if}
 		{:else if tab === 'turnos'}
 			{#if miEmpresa && turnosHabilitados && sinHorarios}
@@ -1404,6 +1596,38 @@
 								}}
 								class="grid grid-cols-1 gap-3 sm:grid-cols-2"
 							>
+								{#if oferta.servicios.length > 0}
+									<label
+										class="flex flex-col gap-1 text-sm font-medium text-gray-700 dark:text-gray-200"
+									>
+										Servicio
+										<select
+											bind:value={turnoManual.servicio_id}
+											class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+										>
+											<option value={null}>Turno común ({pasoManual} min)</option>
+											{#each oferta.servicios as s (s.id)}
+												<option value={s.id}>{s.nombre} · {s.duracion_min} min</option>
+											{/each}
+										</select>
+									</label>
+								{/if}
+								{#if oferta.profesionales.length > 0}
+									<label
+										class="flex flex-col gap-1 text-sm font-medium text-gray-700 dark:text-gray-200"
+									>
+										Profesional
+										<select
+											bind:value={turnoManual.profesional_id}
+											class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+										>
+											<option value={null}>Cualquiera disponible</option>
+											{#each oferta.profesionales as p (p.id)}
+												<option value={p.id}>{p.nombre}</option>
+											{/each}
+										</select>
+									</label>
+								{/if}
 								<FormField
 									label="Fecha"
 									type="date"
@@ -1467,6 +1691,11 @@
 									type="email"
 									bind:value={turnoManual.email}
 									error={erroresTurnoManual.email}
+								/>
+								<FormField
+									label="Teléfono (para recordarle por WhatsApp)"
+									type="tel"
+									bind:value={turnoManual.telefono}
 								/>
 								<div class="sm:col-span-2">
 									<FormField
@@ -1566,6 +1795,13 @@
 									<p class="text-sm text-gray-500 dark:text-gray-400">
 										{formatearFecha(turno.fecha)}
 									</p>
+									{#if turno.servicio || turno.profesional}
+										<p class="text-xs text-gray-600 dark:text-gray-300">
+											{[turno.servicio, turno.profesional && `con ${turno.profesional}`]
+												.filter(Boolean)
+												.join(' · ')}
+										</p>
+									{/if}
 									{#if turno.nota}
 										<p class="text-xs text-gray-500 dark:text-gray-400">{turno.nota}</p>
 									{/if}
@@ -1575,6 +1811,16 @@
 											class="block truncate text-xs text-brand-600 hover:underline dark:text-brand-400"
 										>
 											{turno.cliente_email}
+										</a>
+									{/if}
+									{#if turno.cliente_telefono}
+										<a
+											href={recordatorioWhatsApp(turno)}
+											target="_blank"
+											rel="noopener"
+											class="mt-1 inline-block text-xs font-semibold text-success-600 hover:underline"
+										>
+											Recordar por WhatsApp
 										</a>
 									{/if}
 								</div>
@@ -1764,6 +2010,10 @@
 							required
 							placeholder="https://..."
 							bind:value={nuevaPublicidad.url_imagen}
+						/>
+						<SubirImagen
+							etiqueta="o subí una imagen"
+							onsubida={(url) => (nuevaPublicidad.url_imagen = url)}
 						/>
 						<p class="text-xs text-gray-400 dark:text-gray-500">
 							<span class="text-danger-600">*</span> Campos obligatorios.

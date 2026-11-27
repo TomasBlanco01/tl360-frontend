@@ -67,6 +67,13 @@ describe('coincideBusqueda', () => {
 		);
 		expect(coincideBusqueda(pelu, 'corte de pelo')).toBe(true);
 	});
+	it('ignora las palabras de intención de una frase', () => {
+		const frase = 'quiero cortarme el pelo';
+		expect(coincideBusqueda({ nombre: 'Porque Te Quiero Tanto', rubro: 'Artesanías' }, frase)).toBe(
+			false
+		);
+		expect(coincideBusqueda(pelu, frase)).toBe(true);
+	});
 	it('vacío coincide con todo', () => {
 		expect(coincideBusqueda(pelu, '')).toBe(true);
 	});

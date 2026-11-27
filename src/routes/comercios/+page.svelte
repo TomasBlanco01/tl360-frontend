@@ -5,6 +5,8 @@
 	import { api } from '$lib/api';
 	import type { Rubro, Empresa, PuntoMapa } from '$lib/types';
 	import { CATALOGO_ETIQUETAS, parsearEtiquetasParam } from '$lib/etiquetas';
+	import { consultaDirectorio, POR_PAGINA } from '$lib/busqueda';
+	import type { PageProps } from './$types';
 	import EmpresaCard from '$lib/components/EmpresaCard.svelte';
 	import MapaComercios from '$lib/components/MapaComercios.svelte';
 	import SelectorRubro from '$lib/components/SelectorRubro.svelte';
@@ -12,14 +14,17 @@
 	import Button from '$lib/components/ui/Button.svelte';
 
 	// El catálogo real tiene miles de comercios: la búsqueda y la paginación las hace el backend.
-	const POR_PAGINA = 24;
-
 	type Ubicacion = { lat: number; lng: number };
 
-	let categorias = $state<Rubro[]>([]);
-	let empresas = $state<Empresa[]>([]);
-	let hayMas = $state(false);
-	let cargando = $state(true);
+	// Lo que vino armado del servidor (SSR) se usa como primera página; en el navegador no viene.
+	let { data }: PageProps = $props();
+	const precarga = untrack(() => data);
+
+	let categorias = $state<Rubro[]>(precarga?.rubros ?? []);
+	let empresas = $state<Empresa[]>(precarga?.empresas?.slice(0, POR_PAGINA) ?? []);
+	let hayMas = $state((precarga?.empresas?.length ?? 0) > POR_PAGINA);
+	let cargando = $state(!precarga?.empresas);
+	let saltarPrimeraBusqueda = !!precarga?.empresas;
 	let error = $state('');
 	let query = $state(page.url.searchParams.get('q') ?? '');
 	// 2.6 El <select> trabaja con strings: normalizar a string desde el inicio.
@@ -51,6 +56,7 @@
 	});
 
 	$effect(() => {
+		if (precarga?.rubros) return;
 		api
 			.get<Rubro[]>('/rubros')
 			.then((res) => (categorias = res))
@@ -67,18 +73,10 @@
 		const miPedido = ++pedido;
 		cargando = true;
 		if (reiniciar) error = '';
-		const params = new URLSearchParams();
-		if (q.trim()) params.set('q', q.trim());
-		if (cat) params.set('rubro_id', cat);
-		if (tags.length > 0) params.set('etiquetas', tags.join(','));
-		if (geo) {
-			params.set('lat', String(geo.lat));
-			params.set('lng', String(geo.lng));
-		}
-		params.set('limit', String(POR_PAGINA + 1));
-		params.set('offset', String(reiniciar ? 0 : empresas.length));
 		try {
-			const res = await api.get<Empresa[]>(`/empresas?${params}`);
+			const res = await api.get<Empresa[]>(
+				consultaDirectorio(q, cat, tags, reiniciar ? 0 : empresas.length, geo)
+			);
 			if (miPedido !== pedido) return; // llegó una búsqueda más nueva
 			hayMas = res.length > POR_PAGINA;
 			const pagina = res.slice(0, POR_PAGINA);
@@ -97,6 +95,10 @@
 		const cat = categoriaId;
 		const tags = etiquetas;
 		const geo = ubicacion;
+		if (saltarPrimeraBusqueda) {
+			saltarPrimeraBusqueda = false;
+			return;
+		}
 		const t = setTimeout(() => untrack(() => cargar(q, cat, [...tags], true, geo)), 300);
 		return () => clearTimeout(t);
 	});
@@ -230,7 +232,7 @@
 		name="description"
 		content="Directorio de comercios y servicios de Trenque Lauquen: filtrá por rubro, accesibilidad y reservá turno online."
 	/>
-	<link rel="canonical" href="https://tl360.local/comercios" />
+	<link rel="canonical" href="{page.url.origin}/comercios" />
 	<meta property="og:title" content="Comercios en Trenque Lauquen — TL360" />
 	<meta property="og:type" content="website" />
 </svelte:head>

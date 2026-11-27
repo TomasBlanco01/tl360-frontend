@@ -73,7 +73,9 @@ También funciona cualquier otro email no listado — ingresará como `cliente`.
 - **Directorio:** listado con búsqueda unificada por nombre y rubro (con sinónimos y relevancia), filtro por rubro (17 rubros con reserva + 10 solo-contacto), tarjetas con calificación y badge de estado. El **mapa agrupa los comercios por zoom** (clusters por píxeles que se desagrupan al acercarse) y el listado sigue los límites visibles del mapa. El botón **"Cerca de mí"** (RF-07) pide ubicación con consentimiento, ordena por cercanía + abiertos primero desde el backend y muestra la distancia en cada tarjeta; las coordenadas quedan en la URL para compartir o volver atrás.
 - **Etiquetas (RF-18):** el comercio marca accesibilidad y servicios en `/negocio` (rampa, baño adaptado, apto celíacos, acepta mascotas, Wi-Fi, etc.); el directorio filtra por una o varias con semántica AND y el backend real las devuelve en el listado y la ficha.
 - **Ficha de comercio:** horarios semanales, teléfonos múltiples con Llamar/WhatsApp, fotos, Instagram/Facebook, mapa embebido, indicador abierto/cerrado, favoritos y ruta **"Cómo llegar"** (geolocalización + OSRM, con respaldo de Google Maps).
-- **Turnero:** selección de fecha → grilla de slots por duración configurable → confirmación; maneja solapamientos (409), feriados y filtrado de horas pasadas.
+- **Turnero:** selección de servicio y profesional ("Cualquiera disponible" por defecto) → fecha → grilla de slots → confirmación. Cada servicio ocupa su duración en la agenda de su profesional; maneja solapamientos (409), feriados y filtrado de horas pasadas.
+- **Servicios y profesionales:** el comercio los carga en `/negocio` → Horarios (nombre, duración y precio); la ficha los muestra con su precio y "Mis turnos" y la agenda del comercio indican servicio y profesional.
+- **Fotos:** "Subir foto" en la ficha del comercio, publicidades, difusiones y `/publicitar`. El navegador achica la imagen a 1280 px y la pasa a WebP (tope 240 KB) antes de subirla al backend (`lib/imagenes.ts`); también se puede pegar una URL.
 - **Cancelación (RF-05):** el cliente cancela desde `/cuenta` con la anticipación del comercio y el dueño desde “Turnos recibidos” en `/negocio`; en ese caso se avisa al cliente y el horario queda libre. El panel sigue mostrando los turnos ya recibidos aunque el comercio desactive las reservas nuevas.
 - **Turnos de mostrador (RF-04):** el comercio agenda desde “Mis turnos” un turno para alguien sin cuenta (nombre, correo y nota opcionales). Usa la misma grilla y el mismo control de solapamientos que la reserva online, y se contabiliza en el resumen del período.
 - **Difusión (RF-06):** carrusel de destacados con botón compartir (Web Share / WhatsApp), colectas y eventos sin comercio, y canal público `/publicitar` sin registro con bandeja de difusiones en `/admin`.
@@ -102,16 +104,16 @@ src/routes/
 
 ## Stack Tecnológico
 
-| Tecnología                   | Versión / Uso                                                                                                                     |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Svelte 5**                 | Runes (`$state`, `$derived`) — reactividad moderna                                                                                |
-| **SvelteKit 2**              | Framework full-stack, SSR deshabilitado (`ssr=false`) por auth en localStorage; PWA con service worker nativo (`$service-worker`) |
-| **Tailwind CSS v4**          | Estilos con tokens de marca en `src/routes/layout.css` (`@theme`)                                                                 |
-| **TypeScript**               | Tipado estricto                                                                                                                   |
-| **Lucide Icons**             | Iconografía (`@lucide/svelte`)                                                                                                    |
-| **Vite 8**                   | Bundler y dev server                                                                                                              |
-| **Vitest + Testing Library** | Tests unitarios, de componentes y de pantallas (`jsdom`)                                                                          |
-| **Playwright**               | Tests E2E de los flujos críticos (reserva, verificación, navegación y roles)                                                      |
+| Tecnología                   | Versión / Uso                                                                                                                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Svelte 5**                 | Runes (`$state`, `$derived`) — reactividad moderna                                                                                                                                                         |
+| **SvelteKit 2**              | Framework full-stack; las páginas públicas (portada, directorio, ficha, privacidad, publicitar) se arman en el servidor (SSR, `lib/ssr.ts`) y las de sesión en el navegador; PWA con service worker nativo |
+| **Tailwind CSS v4**          | Estilos con tokens de marca en `src/routes/layout.css` (`@theme`)                                                                                                                                          |
+| **TypeScript**               | Tipado estricto                                                                                                                                                                                            |
+| **Lucide Icons**             | Iconografía (`@lucide/svelte`)                                                                                                                                                                             |
+| **Vite 8**                   | Bundler y dev server                                                                                                                                                                                       |
+| **Vitest + Testing Library** | Tests unitarios, de componentes y de pantallas (`jsdom`)                                                                                                                                                   |
+| **Playwright**               | Tests E2E de los flujos críticos (reserva, verificación, navegación y roles)                                                                                                                               |
 
 ---
 
@@ -124,6 +126,8 @@ npm run test:watch    # modo interactivo
 npm run test:coverage # reporte HTML en coverage/
 npm run test:e2e      # Playwright contra el build de preview
 ```
+
+Estado actual: **618 tests unitarios en 44 archivos** (Vitest, cobertura de líneas 87 %) y **12 escenarios E2E** en Chromium (Playwright; el de compatibilidad corre además en Firefox, Safari y dos móviles). Para los E2E: `npx playwright install` y `PLAYWRIGHT_BASE_URL=http://localhost:5173 npm run test:e2e` con el front levantado en modo mock.
 
 Los tests no dependen del `.env` local: `src/tests/setup.ts` mockea `PUBLIC_API_URL` y `PUBLIC_MOCK_MODE`, y cada pantalla se prueba contra `api` simulado (`vi.mock('$lib/api')`). Cobertura incluye `src/lib/**` y `src/routes/**`.
 

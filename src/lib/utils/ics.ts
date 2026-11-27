@@ -21,7 +21,11 @@ function instante(e: EventoTurno, sumarMin = 0): Date {
 }
 
 /** Formato UTC de iCalendar: 20261013T123000Z */
-const aICS = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+const aICS = (d: Date) =>
+	d
+		.toISOString()
+		.replace(/[-:]/g, '')
+		.replace(/\.\d{3}/, '');
 
 /** Escapa texto según RFC 5545 (barra, coma, punto y coma y saltos de línea). */
 const esc = (s: string) => s.replace(/([\\,;])/g, '\\$1').replace(/\r?\n/g, '\\n');

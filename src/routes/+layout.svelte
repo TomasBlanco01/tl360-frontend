@@ -21,33 +21,9 @@
 	});
 </script>
 
-<style>
-	.barra-carga {
-		animation: barra-carga 1.1s ease-in-out infinite;
-	}
-	@keyframes barra-carga {
-		from {
-			transform: translateX(-100%);
-		}
-		to {
-			transform: translateX(300%);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.barra-carga {
-			animation: none;
-			width: 100%;
-		}
-	}
-</style>
-
 <svelte:head>
 	<link rel="icon" href={favicon} />
 	<title>TL360 — Comercios de Trenque Lauquen</title>
-	<meta
-		name="description"
-		content="Directorio de comercios y servicios de Trenque Lauquen: reservá turnos online y contactá directo por llamada o WhatsApp."
-	/>
 	<meta property="og:site_name" content="TL360" />
 	<meta property="og:type" content="website" />
 	<meta property="og:locale" content="es_AR" />
@@ -81,3 +57,23 @@
 	</main>
 	<Toaster />
 </div>
+
+<style>
+	.barra-carga {
+		animation: barra-carga 1.1s ease-in-out infinite;
+	}
+	@keyframes barra-carga {
+		from {
+			transform: translateX(-100%);
+		}
+		to {
+			transform: translateX(300%);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.barra-carga {
+			animation: none;
+			width: 100%;
+		}
+	}
+</style>

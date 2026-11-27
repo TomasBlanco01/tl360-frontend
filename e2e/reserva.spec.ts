@@ -26,6 +26,8 @@ test('reservar, cancelar y ver el slot libre de nuevo', async ({ page }) => {
 
 	// 1. Reservar.
 	await page.goto('/comercios/1/reservar');
+	// La peluquería tiene servicios: elegir uno es obligatorio (Corte, 30 min).
+	await page.getByLabel(/Servicio/).selectOption({ index: 1 });
 	await page.locator('input[type="date"]').fill(fecha);
 	const slotLibre = page.locator('.grid button:not([disabled])').first();
 	await expect(slotLibre).toBeVisible({ timeout: 15_000 });
@@ -52,6 +54,7 @@ test('reservar, cancelar y ver el slot libre de nuevo', async ({ page }) => {
 	// para no resetear el estado en memoria del mock.
 	await page.goBack();
 	await page.waitForURL('/comercios/1/reservar');
+	await page.getByLabel(/Servicio/).selectOption({ index: 1 });
 	await page.locator('input[type="date"]').fill(fecha);
 	const mismoSlot = page.locator('.grid button', { hasText: hora.trim() });
 	await expect(mismoSlot).toBeVisible({ timeout: 15_000 });

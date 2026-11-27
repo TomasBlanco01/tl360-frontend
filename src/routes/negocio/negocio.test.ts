@@ -45,13 +45,15 @@ interface Backend {
 	horarios?: Record<string, string[]>;
 	turnos?: unknown;
 	calificaciones?: unknown;
+	oferta?: unknown;
 }
 
 function backend({
 	comercio = propia,
 	horarios = { Lunes: ['09:00-12:00'] },
 	turnos = [],
-	calificaciones = []
+	calificaciones = [],
+	oferta = { servicios: [], profesionales: [] }
 }: Backend = {}) {
 	get.mockImplementation(async (url: string) => {
 		if (url.startsWith('/empresas?usuario_id=')) return comercio ? [comercio] : [];
@@ -61,6 +63,7 @@ function backend({
 				{ id: 5, nombre: 'Gimnasios' }
 			];
 		if (url === '/empresas/horarios/2700') return horarios;
+		if (url === '/empresas/2700/servicios') return oferta;
 		if (url === '/empresas/2700/turnos') {
 			if (turnos instanceof Error) throw turnos;
 			return turnos;
@@ -318,7 +321,7 @@ describe('Mi Ficha', () => {
 		expect(screen.getByDisplayValue('https://x.com/a.jpg')).toBeInTheDocument();
 		await userEvent.click(screen.getByRole('button', { name: 'Quitar foto' }));
 		expect(screen.queryByDisplayValue('https://x.com/a.jpg')).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole('button', { name: '+ agregar foto' }));
+		await userEvent.click(screen.getByRole('button', { name: '+ pegar URL' }));
 		expect(screen.getAllByPlaceholderText('https://...')).toHaveLength(1);
 	});
 });
@@ -496,6 +499,17 @@ describe('Turnos recibidos', () => {
 		expect(within(martina).queryByText('Mostrador')).not.toBeInTheDocument();
 	});
 
+	it('con teléfono ofrece recordar el turno por WhatsApp con el mensaje escrito', async () => {
+		backend({ turnos: [{ ...turnos[0], cliente_telefono: '2392 411234' }, turnos[1]] });
+		render(Negocio);
+		await screen.findByText('Martina Gómez');
+		const enlaces = screen.getAllByRole('link', { name: 'Recordar por WhatsApp' });
+		expect(enlaces).toHaveLength(1);
+		const url = new URL(enlaces[0].getAttribute('href')!);
+		expect(url.origin + url.pathname).toBe('https://wa.me/5492392411234');
+		expect(url.searchParams.get('text')).toMatch(/^¡Hola Martina Gómez! .* a las 09:00 hs\.$/);
+	});
+
 	describe('agendar un turno sin cuenta (RF-04)', () => {
 		async function abrirFormulario() {
 			render(Negocio);
@@ -552,13 +566,15 @@ describe('Turnos recibidos', () => {
 			await elegirHorario('10:30');
 			await userEvent.type(screen.getByLabelText(/Nombre de quien viene/), ' Carlos Medina ');
 			await userEvent.type(screen.getByLabelText(/Correo electrónico/), 'carlos@ejemplo.com');
+			await userEvent.type(screen.getByLabelText(/Teléfono/), '2392 555000');
 			await userEvent.click(screen.getByRole('button', { name: 'Agendar turno' }));
 			await vi.waitFor(() =>
 				expect(post).toHaveBeenCalledWith('/empresas/2700/turnos', {
 					fecha: LUNES,
 					hora: '10:30',
 					cliente_nombre: 'Carlos Medina',
-					cliente_email: 'carlos@ejemplo.com'
+					cliente_email: 'carlos@ejemplo.com',
+					cliente_telefono: '2392 555000'
 				})
 			);
 			await vi.waitFor(() =>
@@ -586,6 +602,84 @@ describe('Turnos recibidos', () => {
 				expect(screen.queryByRole('option', { name: '09:00 hs' })).not.toBeInTheDocument()
 			);
 		});
+
+		it('con servicios y profesionales, los horarios libres dependen de lo elegido', async () => {
+			backend({
+				oferta: {
+					servicios: [{ id: 1, nombre: 'Color', duracion_min: 90 }],
+					profesionales: [
+						{ id: 5, nombre: 'Ana' },
+						{ id: 6, nombre: 'Beto' }
+					]
+				}
+			});
+			const base = get.getMockImplementation() as (url: string) => Promise<unknown>;
+			get.mockImplementation(async (url: string) =>
+				url.startsWith('/turnos/ocupados')
+					? [{ hora: '09:00', duracion_min: 30, profesional_id: 5 }]
+					: base(url)
+			);
+			post.mockResolvedValue({ id: 7 });
+			await abrirFormulario();
+			await userEvent.selectOptions(screen.getByLabelText('Servicio'), 'Color · 90 min');
+			await userEvent.selectOptions(screen.getByLabelText('Profesional'), 'Ana');
+			fireEvent.input(screen.getByLabelText(/^Fecha/), { target: { value: LUNES } });
+			// 90 min con cierre a las 12:00: de 09:30 a 10:30; Ana está ocupada de 09:00 a 09:30.
+			await screen.findByRole('option', { name: '09:30 hs' });
+			const opciones = screen
+				.getAllByRole('option')
+				.map((o) => o.textContent?.trim())
+				.filter((t) => t?.endsWith('hs'));
+			expect(opciones).toEqual(['09:30 hs', '10:00 hs', '10:30 hs']);
+			await userEvent.selectOptions(screen.getByLabelText(/^Hora/), '10:00');
+			await userEvent.type(screen.getByLabelText(/Nombre de quien viene/), 'Rosa');
+			await userEvent.click(screen.getByRole('button', { name: 'Agendar turno' }));
+			await vi.waitFor(() =>
+				expect(post).toHaveBeenCalledWith(
+					'/empresas/2700/turnos',
+					expect.objectContaining({ hora: '10:00', servicio_id: 1, profesional_id: 5 })
+				)
+			);
+		});
+	});
+});
+
+describe('servicios y profesionales', () => {
+	it('se agregan, se quitan y se guardan junto con los existentes', async () => {
+		backend({
+			oferta: {
+				servicios: [{ id: 1, nombre: 'Corte', duracion_min: 30, precio: 8000 }],
+				profesionales: [{ id: 5, nombre: 'Ana' }]
+			}
+		});
+		put.mockImplementation(async (_url: string, body: unknown) => body);
+		render(Negocio);
+		await abrirFicha();
+		await abrirPestania('Horarios');
+		expect(await screen.findByLabelText('Nombre del servicio 1')).toHaveValue('Corte');
+
+		await userEvent.click(screen.getByRole('button', { name: '+ agregar servicio' }));
+		await userEvent.type(screen.getByLabelText('Nombre del servicio 2'), 'Color');
+		await userEvent.clear(screen.getByLabelText('Duración del servicio 2 en minutos'));
+		await userEvent.type(screen.getByLabelText('Duración del servicio 2 en minutos'), '90');
+		await userEvent.click(screen.getByRole('button', { name: '+ agregar profesional' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Guardar servicios' }));
+		expect(
+			await screen.findByText('Completá el nombre de cada servicio y profesional.')
+		).toBeInTheDocument();
+		expect(put).not.toHaveBeenCalled();
+
+		await userEvent.type(screen.getByLabelText('Nombre del profesional 2'), ' Beto ');
+		await userEvent.click(screen.getByRole('button', { name: 'Guardar servicios' }));
+		await vi.waitFor(() =>
+			expect(put).toHaveBeenCalledWith('/empresas/2700/servicios', {
+				servicios: [
+					{ id: 1, nombre: 'Corte', duracion_min: 30, precio: 8000 },
+					{ nombre: 'Color', duracion_min: 90, precio: null }
+				],
+				profesionales: [{ id: 5, nombre: 'Ana' }, { nombre: 'Beto' }]
+			})
+		);
 	});
 });
 
@@ -754,7 +848,7 @@ describe('validaciones de ficha (redes y filas vacías)', () => {
 	it('exige completar o quitar la fila de foto vacía antes de guardar', async () => {
 		render(Negocio);
 		await abrirFicha();
-		await userEvent.click(screen.getByRole('button', { name: '+ agregar foto' }));
+		await userEvent.click(screen.getByRole('button', { name: '+ pegar URL' }));
 		await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
 		expect(await screen.findByText(/fila de foto vacía/)).toBeInTheDocument();
 		expect(put).not.toHaveBeenCalled();

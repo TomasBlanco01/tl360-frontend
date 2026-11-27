@@ -2,12 +2,15 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api, ApiError } from '$lib/api';
-	import type { Empresa, HorariosPorDia, MiTurno, Resena } from '$lib/types';
+	import type { Empresa, HorariosPorDia, MiTurno, Oferta, Resena } from '$lib/types';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { favoritos } from '$lib/stores/favoritos.svelte';
 	import { estaAbiertoAhora, agruparHorarios } from '$lib/turnos';
 	import { enlaceLlamada, enlaceWhatsApp, formatearTelefono } from '$lib/contacto';
 	import { urlReservar } from '$lib/slug';
+	import { metaFicha } from '$lib/og';
+	import { untrack } from 'svelte';
+	import type { PageProps } from './$types';
 	import { formatearFechaAR } from '$lib/validation';
 	import { toast } from '$lib/components/toast.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -28,9 +31,12 @@
 	// 1.1 El parámetro puede ser id numérico o slug SEO (`/comercios/estilo-urbano-peluqueria`).
 	const slugOId = $derived(page.params.id ?? '');
 
-	let empresa = $state<Empresa | null>(null);
-	let horarios = $state<HorariosPorDia>({});
-	let cargando = $state(true);
+	// Lo que vino armado del servidor (SSR); en el navegador no viene y se pide abajo.
+	let { data }: PageProps = $props();
+	const precarga = untrack(() => data);
+	let empresa = $state<Empresa | null>(precarga?.empresa ?? null);
+	let horarios = $state<HorariosPorDia>(precarga?.horarios ?? {});
+	let cargando = $state(!precarga?.empresa);
 	let miUbicacion = $state<[number, number] | null>(null);
 	let rutaGeometria = $state<[number, number][] | null>(null);
 
@@ -43,6 +49,8 @@
 
 	$effect(() => {
 		const param = slugOId;
+		const actual = untrack(() => empresa);
+		if (actual && (actual.slug === param || String(actual.id) === param)) return;
 		cargando = true;
 		miUbicacion = null;
 		rutaGeometria = null;
@@ -63,6 +71,18 @@
 				console.error('Error cargando comercio:', err);
 			})
 			.finally(() => (cargando = false));
+	});
+
+	let oferta = $state<Oferta>(precarga?.oferta ?? { servicios: [], profesionales: [] });
+	$effect(() => {
+		const id = empresa?.id;
+		if (!id || (precarga?.oferta && id === precarga.empresa?.id)) return;
+		api
+			.get<Oferta>(`/empresas/${id}/servicios`)
+			.then(
+				(o) => (oferta = { servicios: o?.servicios ?? [], profesionales: o?.profesionales ?? [] })
+			)
+			.catch(() => (oferta = { servicios: [], profesionales: [] }));
 	});
 
 	// ---------- Reseñas (RF-13) ----------
@@ -168,6 +188,14 @@
 	let motivoReporte = $state('');
 	let mensajeReporte = $state('');
 	let errorReporte = $state(false);
+	// Reclamo de titularidad: misma bandeja que los reportes, para fichas importadas sin dueño.
+	let reclamando = $state(false);
+	const puedeReclamar = $derived(auth.isAdmin && empresa?.usuario_id == null);
+
+	function abrirReporte(reclamo: boolean) {
+		reportando = !(reportando && reclamando === reclamo);
+		reclamando = reclamo;
+	}
 
 	async function enviarReporte() {
 		if (!empresa) return;
@@ -175,16 +203,23 @@
 		errorReporte = false;
 		if (!motivoReporte.trim()) {
 			errorReporte = true;
-			mensajeReporte = 'Contanos el motivo del reporte antes de enviarlo.';
+			mensajeReporte = reclamando
+				? 'Contanos cómo podemos comprobar que sos el dueño.'
+				: 'Contanos el motivo del reporte antes de enviarlo.';
 			toast.error(mensajeReporte);
 			return;
 		}
 		try {
-			await api.post(`/empresas/${empresa.id}/reportes`, { descripcion: motivoReporte.trim() });
-			mensajeReporte = 'Reporte enviado. Gracias por avisarnos.';
+			await api.post(`/empresas/${empresa.id}/reportes`, {
+				descripcion: motivoReporte.trim(),
+				...(reclamando && { reclamo: true })
+			});
+			mensajeReporte = reclamando
+				? 'Pedido enviado. Te avisamos cuando lo revisemos.'
+				: 'Reporte enviado. Gracias por avisarnos.';
 			motivoReporte = '';
 			reportando = false;
-			toast.exito('Reporte enviado. Gracias por avisarnos.');
+			toast.exito(mensajeReporte);
 		} catch (err) {
 			errorReporte = true;
 			mensajeReporte = err instanceof ApiError ? err.message : 'No se pudo enviar el reporte.';
@@ -278,6 +313,10 @@
 
 <svelte:head>
 	<title>{empresa?.nombre ?? 'Comercio'} — TL360</title>
+	{#if empresa}
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -- metaFicha escapa cada valor -->
+		{@html metaFicha(empresa, `${page.url.origin}/comercios/${empresa.slug || empresa.id}`)}
+	{/if}
 </svelte:head>
 
 {#if cargando || empresa}
@@ -396,6 +435,27 @@
 					{/if}
 				</div>
 			</div>
+
+			{#if oferta.servicios.length > 0}
+				<div class="mt-5">
+					<p class="text-xs font-semibold text-gray-400 uppercase dark:text-gray-500">Servicios</p>
+					<ul class="mt-1 divide-y divide-gray-100 text-sm dark:divide-gray-800">
+						{#each oferta.servicios as s (s.id)}
+							<li class="flex justify-between gap-3 py-1.5 text-gray-700 dark:text-gray-300">
+								<span>{s.nombre} <span class="text-gray-400">· {s.duracion_min} min</span></span>
+								{#if s.precio != null}
+									<span class="font-medium">${s.precio.toLocaleString('es-AR')}</span>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+					{#if oferta.profesionales.length > 0}
+						<p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+							Atienden: {oferta.profesionales.map((p) => p.nombre).join(', ')}
+						</p>
+					{/if}
+				</div>
+			{/if}
 
 			<div class="mt-6 flex flex-wrap items-center gap-3">
 				{#if empresa.turnos_habilitados !== false && !sinAgenda && puedeReservar}
@@ -701,8 +761,11 @@
 			>
 				<!-- El superadmin es quien atiende los reportes: no se reporta a sí mismo. -->
 				{#if auth.user && !esDueno && !auth.isSuperAdmin}
-					<Button variant="danger" size="sm" onclick={() => (reportando = !reportando)}>
-						Reportar
+					<Button variant="danger" size="sm" onclick={() => abrirReporte(false)}>Reportar</Button>
+				{/if}
+				{#if puedeReclamar}
+					<Button variant="outline" size="sm" onclick={() => abrirReporte(true)}>
+						¿Es tu comercio? Reclamalo
 					</Button>
 				{/if}
 				{#if auth.isSuperAdmin}
@@ -738,12 +801,16 @@
 						rows="2"
 						maxlength="500"
 						required
-						placeholder="¿Qué problema tiene esta ficha? (datos falsos, cerrado, contenido ofensivo…)"
-						aria-label="Motivo del reporte"
+						placeholder={reclamando
+							? '¿Cómo comprobamos que sos el dueño? (teléfono del local, CUIT, redes…)'
+							: '¿Qué problema tiene esta ficha? (datos falsos, cerrado, contenido ofensivo…)'}
+						aria-label={reclamando ? 'Cómo comprobar que sos el dueño' : 'Motivo del reporte'}
 						class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
 					></textarea>
 					<div>
-						<Button size="sm" variant="outline" onclick={enviarReporte}>Enviar reporte</Button>
+						<Button size="sm" variant="outline" onclick={enviarReporte}
+							>{reclamando ? 'Enviar pedido' : 'Enviar reporte'}</Button
+						>
 					</div>
 				</div>
 			{/if}
