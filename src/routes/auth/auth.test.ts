@@ -156,6 +156,20 @@ describe('página de registro', () => {
 		expect(post).not.toHaveBeenCalled();
 	});
 
+	it('el teléfono es obligatorio y tiene que ser válido', async () => {
+		render(Register);
+		await userEvent.click(screen.getByRole('button', { name: /Registr|Crear/ }));
+		expect(screen.getByLabelText(/Teléfono/)).toHaveAccessibleDescription(
+			expect.stringContaining('obligatorio')
+		);
+		await escribir(/Teléfono/, 'llamame');
+		await userEvent.click(screen.getByRole('button', { name: /Registr|Crear/ }));
+		expect(
+			await screen.findByText('Ingresá un teléfono válido, por ejemplo 2392 411234')
+		).toBeInTheDocument();
+		expect(post).not.toHaveBeenCalled();
+	});
+
 	it('rechaza una contraseña sin mayúscula, minúscula o número', async () => {
 		render(Register);
 		await escribir(/Nombre/, 'Ana');
@@ -175,6 +189,7 @@ describe('página de registro', () => {
 		render(Register);
 		await escribir(/Nombre/, 'Ana');
 		await escribir(/Correo/, 'ana@test.com');
+		await escribir(/Teléfono/, '2392 411234');
 		await escribir(/^Contraseña/, 'Clave123');
 		await escribir(/Confirmar clave/, 'Otra1234');
 		await userEvent.click(screen.getByRole('button', { name: /Registr|Crear/ }));
@@ -195,6 +210,7 @@ describe('página de registro', () => {
 		render(Register);
 		await escribir(/Nombre/, 'Ana Pérez');
 		await escribir(/Correo/, 'ana@test.com');
+		await escribir(/Teléfono/, '2392 411234');
 		await escribir(/^Contraseña/, 'Clave123');
 		await escribir(/Confirmar clave/, 'Clave123');
 		await userEvent.click(screen.getByRole('button', { name: /Registr|Crear/ }));
@@ -202,6 +218,7 @@ describe('página de registro', () => {
 		expect(post).toHaveBeenCalledWith('/auth/register', {
 			nombre: 'Ana Pérez',
 			email: 'ana@test.com',
+			telefono: '2392 411234',
 			contraseña: 'Clave123',
 			rol: 'cliente'
 		});
@@ -212,6 +229,7 @@ describe('página de registro', () => {
 		render(Register);
 		await escribir(/Nombre/, 'Mi Local');
 		await escribir(/Correo/, 'local@test.com');
+		await escribir(/Teléfono/, '2392 411234');
 		await escribir(/^Contraseña/, 'Clave123');
 		await escribir(/Confirmar clave/, 'Clave123');
 		await userEvent.selectOptions(screen.getByLabelText(/Rol/), 'comercio');
@@ -222,6 +240,7 @@ describe('página de registro', () => {
 		expect(post).toHaveBeenCalledWith('/auth/register', {
 			nombre: 'Mi Local',
 			email: 'local@test.com',
+			telefono: '2392 411234',
 			contraseña: 'Clave123',
 			rol: 'comercio'
 		});
@@ -232,6 +251,7 @@ describe('página de registro', () => {
 		render(Register);
 		await escribir(/Nombre/, 'Ana');
 		await escribir(/Correo/, 'ana@test.com');
+		await escribir(/Teléfono/, '2392 411234');
 		await escribir(/^Contraseña/, 'Clave123');
 		await escribir(/Confirmar clave/, 'Clave123');
 		await userEvent.click(screen.getByRole('button', { name: /Registr|Crear/ }));

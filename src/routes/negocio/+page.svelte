@@ -173,10 +173,6 @@
 		telefonos = telefonos.filter((_, i) => i !== index);
 	}
 
-	function agregarFoto() {
-		fotos = [...fotos, ''];
-	}
-
 	function quitarFoto(index: number) {
 		fotos = fotos.filter((_, i) => i !== index);
 	}
@@ -304,14 +300,9 @@
 			}
 		}
 		if (Object.keys(formErrors).length > 0) return;
-		// No permitir filas vacías de fotos/teléfonos: completar o quitar antes de guardar.
+		// No permitir filas vacías de teléfonos: completar o quitar antes de guardar.
 		if (telefonos.some((t) => !t.numero.trim())) {
 			mensaje = 'Completá o quitá la fila de teléfono vacía antes de guardar.';
-			toast.error(mensaje);
-			return;
-		}
-		if (fotos.some((f) => !f.trim())) {
-			mensaje = 'Completá o quitá la fila de foto vacía antes de guardar.';
 			toast.error(mensaje);
 			return;
 		}
@@ -325,7 +316,7 @@
 			duracion_turno_min: turnosHabilitados ? Number(form.duracion_turno_min) : undefined,
 			rubro_id: Number(categoriaId),
 			usuario_id: auth.user?.id,
-			fotos: fotos.map((f) => f.trim()).filter(Boolean),
+			fotos,
 			etiquetas: etiquetasSeleccionadas,
 			turnos_habilitados: turnosHabilitados,
 			modo_contacto: modoContacto,
@@ -420,38 +411,74 @@
 
 	// ---------- Servicios y profesionales ----------
 	let oferta = $state<Oferta>({ servicios: [], profesionales: [] });
-	let guardandoOferta = $state(false);
-	let mensajeOferta = $state('');
+	// Servicios y profesionales se guardan por separado, cada uno con su mensaje.
+	let guardandoServicios = $state(false);
+	let guardandoProfesionales = $state(false);
+	let errorServicios = $state('');
+	let errorProfesionales = $state('');
 
-	async function guardarOferta() {
+	/** El precio se ve con "$" y separador de miles, pero se guarda solo el número. */
+	function precioATexto(precio: number | null | undefined) {
+		return precio == null ? '' : precio.toLocaleString('es-AR');
+	}
+	function escribirPrecio(s: Oferta['servicios'][number], campo: HTMLInputElement) {
+		const digitos = campo.value.replace(/\D/g, '').slice(0, 9);
+		s.precio = digitos ? Number(digitos) : null;
+		campo.value = precioATexto(s.precio);
+	}
+
+	function errorDeServicios(): string {
+		for (const [i, s] of oferta.servicios.entries()) {
+			const cual = s.nombre.trim() ? `"${s.nombre.trim()}"` : `el servicio ${i + 1}`;
+			if (!s.nombre.trim()) return `Falta el nombre del servicio ${i + 1}.`;
+			if (!(Number(s.duracion_min) >= 5 && Number(s.duracion_min) <= 480))
+				return `La duración de ${cual} debe estar entre 5 y 480 minutos.`;
+		}
+		return '';
+	}
+
+	async function guardarServicios() {
 		if (!miEmpresa) return;
-		mensajeOferta = '';
-		const sinNombre = [...oferta.servicios, ...oferta.profesionales].some((x) => !x.nombre.trim());
-		const malaDuracion = oferta.servicios.find(
-			(s) => !(Number(s.duracion_min) >= 5 && Number(s.duracion_min) <= 480)
-		);
-		if (sinNombre) mensajeOferta = 'Completá el nombre de cada servicio y profesional.';
-		else if (malaDuracion)
-			mensajeOferta = `La duración de "${malaDuracion.nombre}" debe estar entre 5 y 480 minutos.`;
-		if (mensajeOferta) return;
-		guardandoOferta = true;
+		errorServicios = errorDeServicios();
+		if (errorServicios) return;
+		guardandoServicios = true;
 		try {
-			oferta = await api.put<Oferta>(`/empresas/${miEmpresa.id}/servicios`, {
+			const r = await api.put<Oferta>(`/empresas/${miEmpresa.id}/servicios`, {
 				servicios: oferta.servicios.map((s) => ({
 					...s,
 					nombre: s.nombre.trim(),
 					duracion_min: Number(s.duracion_min),
 					precio: s.precio ?? null
-				})),
+				}))
+			});
+			// Solo se reemplaza esta lista: lo que se esté editando en Profesionales no se pierde.
+			oferta.servicios = r.servicios;
+			toast.exito('Servicios guardados.');
+		} catch (err) {
+			errorServicios =
+				err instanceof ApiError ? err.message : 'No se pudieron guardar los servicios.';
+		} finally {
+			guardandoServicios = false;
+		}
+	}
+
+	async function guardarProfesionales() {
+		if (!miEmpresa) return;
+		const sinNombre = oferta.profesionales.findIndex((p) => !p.nombre.trim());
+		errorProfesionales = sinNombre >= 0 ? `Falta el nombre del profesional ${sinNombre + 1}.` : '';
+		if (errorProfesionales) return;
+		guardandoProfesionales = true;
+		try {
+			const r = await api.put<Oferta>(`/empresas/${miEmpresa.id}/servicios`, {
 				profesionales: oferta.profesionales.map((p) => ({ ...p, nombre: p.nombre.trim() }))
 			});
-			mensajeOferta = 'Servicios y profesionales guardados.';
-			toast.exito(mensajeOferta);
+			oferta.profesionales = r.profesionales;
+			toast.exito('Profesionales guardados.');
 		} catch (err) {
-			mensajeOferta = err instanceof ApiError ? err.message : 'No se pudieron guardar.';
-			toast.error(mensajeOferta);
+			errorProfesionales =
+				err instanceof ApiError ? err.message : 'No se pudieron guardar los profesionales.';
 		} finally {
-			guardandoOferta = false;
+			guardandoProfesionales = false;
 		}
 	}
 
@@ -773,8 +800,8 @@
 			toast.error(mensajePublicidad);
 			return;
 		}
-		if (!esUrlHttpValida(nuevaPublicidad.url_imagen)) {
-			mensajePublicidad = 'La imagen es obligatoria: pegá una URL válida http(s)://.';
+		if (!nuevaPublicidad.url_imagen) {
+			mensajePublicidad = 'La imagen es obligatoria: subí una.';
 			toast.error(mensajePublicidad);
 			return;
 		}
@@ -822,10 +849,19 @@
 		}
 	}
 
-	// ---------- Turnos recibidos: filtro por día ----------
+	// ---------- Turnos recibidos: filtro por día y por profesional ----------
+	// El dueño ve los turnos de todos; si comparten la cuenta, cada profesional filtra los suyos.
 	let filtroDia = $state('');
+	let filtroProfesional = $state('');
+	const profesionalesConTurnos = $derived([
+		...new Set((turnosRecibidos ?? []).map((t) => t.profesional).filter((p): p is string => !!p))
+	]);
 	const turnosFiltrados = $derived(
-		(turnosRecibidos ?? []).filter((t) => !filtroDia || t.fecha === filtroDia)
+		(turnosRecibidos ?? []).filter(
+			(t) =>
+				(!filtroDia || t.fecha === filtroDia) &&
+				(!filtroProfesional || t.profesional === filtroProfesional)
+		)
 	);
 
 	// ---------- Calificaciones del comercio (RF-13, dueño) ----------
@@ -880,6 +916,7 @@
 			{ id: 'publicidades', label: 'Publicidades' },
 			{ id: 'ficha', label: 'Mi ficha', grupo: 'Configuración' },
 			{ id: 'horarios', label: 'Horarios' },
+			{ id: 'servicios', label: 'Servicios' },
 			{ id: 'cuenta', label: 'Mi cuenta' }
 		]}
 		bind:active={tab}
@@ -1272,16 +1309,15 @@
 							<div>
 								{@render seccion(
 									'Fotos del local',
-									'Subí fotos desde tu celular o compu (las achicamos para que carguen rápido) o pegá la URL de una que ya esté en internet.'
+									'Subí fotos desde tu celular o compu: las achicamos para que carguen rápido.'
 								)}
-								<div class="flex flex-col gap-2">
-									{#each fotos as _, i (i)}
-										<div class="flex items-center gap-2">
-											<input
-												placeholder="https://..."
-												aria-label="URL de la foto {i + 1}"
-												bind:value={fotos[i]}
-												class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+								<div class="flex flex-wrap gap-3">
+									{#each fotos as foto, i (i)}
+										<div class="flex flex-col items-start gap-1">
+											<img
+												src={foto}
+												alt="Foto {i + 1} del local"
+												class="h-24 w-32 rounded-lg border border-gray-200 object-cover dark:border-gray-700"
 											/>
 											<button
 												type="button"
@@ -1297,15 +1333,8 @@
 								<div class="mt-2 flex gap-4">
 									<SubirImagen
 										etiqueta="+ subir foto"
-										onsubida={(url) => (fotos = [...fotos.filter((f) => f.trim()), url])}
+										onsubida={(url) => (fotos = [...fotos, url])}
 									/>
-									<button
-										type="button"
-										class="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
-										onclick={agregarFoto}
-									>
-										+ pegar URL
-									</button>
 								</div>
 							</div>
 						</section>
@@ -1470,28 +1499,43 @@
 						</Button>
 					</div>
 				</Card>
-
-				<Card class="mt-4 p-0">
+			{/if}
+		{:else if tab === 'servicios'}
+			{#if !miEmpresa}
+				<EmptyState
+					title="Primero cargá tu ficha"
+					description="Necesitás crear tu comercio en la pestaña Mi ficha."
+				/>
+			{:else}
+				<Card class="p-0">
 					<div class="border-b border-gray-100 px-4 py-4 sm:px-6 dark:border-gray-800">
-						<p class="text-base font-bold text-gray-800 dark:text-gray-100">
-							Servicios y profesionales
-						</p>
+						<p class="text-base font-bold text-gray-800 dark:text-gray-100">Servicios</p>
 						<p class="text-xs text-gray-400 dark:text-gray-500">
-							Opcional. Cada servicio ocupa su duración en la agenda (un color, 90 min). Si cargás
-							profesionales, cada uno tiene su propia agenda y el cliente elige con quién.
+							Opcional. Cada servicio ocupa su duración en la agenda y el cliente ve los horarios
+							según esa duración (un color de 90 min se ofrece cada 90 min). El precio es
+							informativo.
 						</p>
 					</div>
-					<div class="grid grid-cols-1 gap-x-8 gap-y-5 px-4 py-5 sm:px-6 md:grid-cols-2">
-						<div>
-							<p class="text-sm font-semibold text-gray-700 dark:text-gray-200">Servicios</p>
-							{#each oferta.servicios as s, i (i)}
-								<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
-									<input
-										placeholder="Corte"
-										aria-label="Nombre del servicio {i + 1}"
-										bind:value={s.nombre}
-										class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
-									/>
+					<div class="px-4 py-5 sm:px-6">
+						{#if oferta.servicios.length > 0}
+							<div
+								class="hidden gap-2 text-xs font-medium text-gray-500 sm:flex dark:text-gray-400"
+							>
+								<span class="flex-1">Nombre</span>
+								<span class="w-24">Duración</span>
+								<span class="w-32">Precio</span>
+								<span class="w-10"></span>
+							</div>
+						{/if}
+						{#each oferta.servicios as s, i (i)}
+							<div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
+								<input
+									placeholder="Corte"
+									aria-label="Nombre del servicio {i + 1}"
+									bind:value={s.nombre}
+									class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+								/>
+								<span class="flex w-24 items-center gap-1">
 									<input
 										type="number"
 										min="5"
@@ -1499,67 +1543,110 @@
 										step="5"
 										aria-label="Duración del servicio {i + 1} en minutos"
 										bind:value={s.duracion_min}
-										class="w-20 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+										class="w-16 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
 									/>
 									<span class="text-xs text-gray-400">min</span>
-									<input
-										type="number"
-										min="0"
-										placeholder="$ precio"
-										aria-label="Precio del servicio {i + 1}"
-										bind:value={s.precio}
-										class="w-24 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
-									/>
-									<button
-										class="text-xs text-danger-600 hover:underline"
-										onclick={() => oferta.servicios.splice(i, 1)}
+								</span>
+								<span class="relative w-32">
+									<span
+										class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-sm text-gray-500"
+										aria-hidden="true">$</span
 									>
-										Quitar
-									</button>
-								</div>
-							{/each}
-							<button
-								class="mt-1 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
-								onclick={() =>
-									oferta.servicios.push({ nombre: '', duracion_min: pasoManual, precio: null })}
-							>
-								+ agregar servicio
-							</button>
-						</div>
-						<div>
-							<p class="text-sm font-semibold text-gray-700 dark:text-gray-200">Profesionales</p>
-							{#each oferta.profesionales as p, i (i)}
-								<div class="mt-1 flex items-center gap-2 text-sm">
 									<input
-										placeholder="Nombre"
-										aria-label="Nombre del profesional {i + 1}"
-										bind:value={p.nombre}
-										class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+										inputmode="numeric"
+										placeholder="Sin precio"
+										aria-label="Precio del servicio {i + 1} en pesos"
+										value={precioATexto(s.precio)}
+										oninput={(ev) => escribirPrecio(s, ev.currentTarget)}
+										class="w-full rounded-lg border border-gray-300 bg-white px-2 py-1 pl-5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
 									/>
-									<button
-										class="text-xs text-danger-600 hover:underline"
-										onclick={() => oferta.profesionales.splice(i, 1)}
-									>
-										Quitar
-									</button>
-								</div>
-							{/each}
-							<button
-								class="mt-1 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
-								onclick={() => oferta.profesionales.push({ nombre: '' })}
-							>
-								+ agregar profesional
-							</button>
-						</div>
+								</span>
+								<button
+									class="w-10 text-xs text-danger-600 hover:underline"
+									onclick={() => oferta.servicios.splice(i, 1)}
+								>
+									Quitar
+								</button>
+							</div>
+						{:else}
+							<p class="text-sm text-gray-400 dark:text-gray-500">Todavía no cargaste servicios.</p>
+						{/each}
+						<button
+							class="mt-2 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+							onclick={() =>
+								oferta.servicios.push({ nombre: '', duracion_min: pasoManual, precio: null })}
+						>
+							+ agregar servicio
+						</button>
 					</div>
 					<div
 						class="flex flex-wrap items-center justify-between gap-3 rounded-b-card border-t border-gray-100 px-4 py-3 sm:px-6 dark:border-gray-800"
 					>
-						<p class="text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
-							{mensajeOferta || 'Quitar uno no afecta los turnos que ya tiene tomados.'}
+						{#if errorServicios}
+							<p class="dark:text-danger-400 text-sm font-medium text-danger-600" role="alert">
+								{errorServicios}
+							</p>
+						{:else}
+							<p class="text-xs text-gray-500 dark:text-gray-400">
+								Quitar uno no afecta los turnos que ya tiene tomados.
+							</p>
+						{/if}
+						<Button disabled={guardandoServicios} onclick={guardarServicios}>
+							{guardandoServicios ? 'Guardando...' : 'Guardar servicios'}
+						</Button>
+					</div>
+				</Card>
+
+				<Card class="mt-4 p-0">
+					<div class="border-b border-gray-100 px-4 py-4 sm:px-6 dark:border-gray-800">
+						<p class="text-base font-bold text-gray-800 dark:text-gray-100">Profesionales</p>
+						<p class="text-xs text-gray-400 dark:text-gray-500">
+							Opcional. Cada profesional tiene su propia agenda: dos pueden atender a la misma hora
+							y el cliente elige con quién (o el primero libre).
 						</p>
-						<Button disabled={guardandoOferta} onclick={guardarOferta}>
-							{guardandoOferta ? 'Guardando...' : 'Guardar servicios'}
+					</div>
+					<div class="px-4 py-5 sm:px-6">
+						{#each oferta.profesionales as p, i (i)}
+							<div class="mt-1 flex items-center gap-2 text-sm">
+								<input
+									placeholder="Nombre"
+									aria-label="Nombre del profesional {i + 1}"
+									bind:value={p.nombre}
+									class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+								/>
+								<button
+									class="text-xs text-danger-600 hover:underline"
+									onclick={() => oferta.profesionales.splice(i, 1)}
+								>
+									Quitar
+								</button>
+							</div>
+						{:else}
+							<p class="text-sm text-gray-400 dark:text-gray-500">
+								Todavía no cargaste profesionales.
+							</p>
+						{/each}
+						<button
+							class="mt-2 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+							onclick={() => oferta.profesionales.push({ nombre: '' })}
+						>
+							+ agregar profesional
+						</button>
+					</div>
+					<div
+						class="flex flex-wrap items-center justify-between gap-3 rounded-b-card border-t border-gray-100 px-4 py-3 sm:px-6 dark:border-gray-800"
+					>
+						{#if errorProfesionales}
+							<p class="dark:text-danger-400 text-sm font-medium text-danger-600" role="alert">
+								{errorProfesionales}
+							</p>
+						{:else}
+							<p class="text-xs text-gray-500 dark:text-gray-400">
+								Quitar uno no afecta los turnos que ya tiene tomados.
+							</p>
+						{/if}
+						<Button disabled={guardandoProfesionales} onclick={guardarProfesionales}>
+							{guardandoProfesionales ? 'Guardando...' : 'Guardar profesionales'}
 						</Button>
 					</div>
 				</Card>
@@ -1764,20 +1851,41 @@
 						aria-label="Filtrar por día"
 						class="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
 					/>
-					{#if filtroDia}
+					{#if profesionalesConTurnos.length > 0}
+						<label
+							for="filtro-profesional"
+							class="text-sm font-medium text-gray-700 sm:ml-3 dark:text-gray-200"
+						>
+							Profesional
+						</label>
+						<select
+							id="filtro-profesional"
+							bind:value={filtroProfesional}
+							class="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+						>
+							<option value="">Todos</option>
+							{#each profesionalesConTurnos as p (p)}
+								<option value={p}>{p}</option>
+							{/each}
+						</select>
+					{/if}
+					{#if filtroDia || filtroProfesional}
 						<button
 							type="button"
 							class="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
-							onclick={() => (filtroDia = '')}
+							onclick={() => {
+								filtroDia = '';
+								filtroProfesional = '';
+							}}
 						>
-							Limpiar filtro
+							Limpiar filtros
 						</button>
 					{/if}
 				</div>
 				{#if turnosFiltrados.length === 0}
 					<EmptyState
-						title="No hay turnos para ese día"
-						description="Probá con otra fecha o limpiá el filtro para ver toda la agenda."
+						title="No hay turnos con esos filtros"
+						description="Probá con otra fecha u otro profesional, o limpiá los filtros para ver toda la agenda."
 					/>
 				{:else}
 					<div class="flex flex-col gap-3">
@@ -1897,6 +2005,31 @@
 								Puntaje promedio del período: <strong>{resumen.calificacion_promedio}</strong> / 5
 							</p>
 						{/if}
+						{#if (resumen.por_servicio ?? []).some((s) => s.servicio !== null)}
+							<table class="mt-4 w-full text-left text-sm">
+								<caption
+									class="mb-1 text-left text-sm font-semibold text-gray-700 dark:text-gray-200"
+								>
+									Por servicio
+								</caption>
+								<thead class="text-xs text-gray-500 uppercase dark:text-gray-400">
+									<tr>
+										<th class="py-1">Servicio</th>
+										<th class="py-1">Turnos</th>
+										<th class="py-1">Atendidos</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+									{#each resumen.por_servicio ?? [] as fila (fila.servicio)}
+										<tr class="text-gray-700 dark:text-gray-300">
+											<td class="py-1">{fila.servicio ?? 'Sin servicio'}</td>
+											<td class="py-1">{fila.turnos}</td>
+											<td class="py-1">{fila.completados}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						{/if}
 						{#if resumen.por_dia.length > 0}
 							<table class="mt-4 w-full text-left text-sm">
 								<thead class="text-xs text-gray-500 uppercase dark:text-gray-400">
@@ -2005,14 +2138,9 @@
 					<div class="flex flex-col gap-3">
 						<FormField label="Título" required bind:value={nuevaPublicidad.titulo} />
 						<FormField label="Descripción" required bind:value={nuevaPublicidad.descripcion} />
-						<FormField
-							label="URL de imagen"
-							required
-							placeholder="https://..."
-							bind:value={nuevaPublicidad.url_imagen}
-						/>
 						<SubirImagen
-							etiqueta="o subí una imagen"
+							etiqueta="Subir imagen *"
+							vista={nuevaPublicidad.url_imagen}
 							onsubida={(url) => (nuevaPublicidad.url_imagen = url)}
 						/>
 						<p class="text-xs text-gray-400 dark:text-gray-500">

@@ -5,7 +5,7 @@ import { page } from '$app/state';
 import { ApiError, api } from '$lib/api';
 import { auth } from '$lib/stores/auth.svelte';
 import { favoritos } from '$lib/stores/favoritos.svelte';
-import { empresa } from '../../../tests/helpers';
+import { empresa, setUrl } from '../../../tests/helpers';
 import Ficha from './+page.svelte';
 
 vi.mock('$lib/api', async (original) => {
@@ -93,6 +93,23 @@ beforeEach(() => {
 });
 
 describe('opiniones', () => {
+	it('al llegar desde "Calificar" (#opiniones) lleva la vista hasta el formulario', async () => {
+		const scroll = vi.fn();
+		Element.prototype.scrollIntoView = scroll;
+		setUrl('/comercios/7#opiniones');
+		await cargarConFormulario();
+		await waitFor(() => expect(scroll).toHaveBeenCalled());
+		expect(scroll.mock.contexts[0]).toHaveProperty('id', 'opiniones');
+		setUrl('/');
+	});
+
+	it('sin #opiniones no mueve la vista', async () => {
+		const scroll = vi.fn();
+		Element.prototype.scrollIntoView = scroll;
+		await cargarConFormulario();
+		expect(scroll).not.toHaveBeenCalled();
+	});
+
 	it('lista las reseñas con autor, estrellas y comentario', async () => {
 		await cargar();
 		expect(await screen.findByText('Martina')).toBeInTheDocument();

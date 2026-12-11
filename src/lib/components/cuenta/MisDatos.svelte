@@ -4,7 +4,13 @@
 	import { api, ApiError } from '$lib/api';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { toast } from '$lib/components/toast.svelte';
-	import { required, email as emailRule, passwordSegura, validateForm } from '$lib/validation';
+	import {
+		required,
+		email as emailRule,
+		passwordSegura,
+		telefono as telefonoRule,
+		validateForm
+	} from '$lib/validation';
 	import type { Usuario } from '$lib/types';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -53,8 +59,12 @@
 		mensajeDatos = '';
 		errorDatos = false;
 		const errs = validateForm(
-			{ nombre, email },
-			{ nombre: [required()], email: [required(), emailRule()] }
+			{ nombre, email, telefono },
+			{
+				nombre: [required()],
+				email: [required(), emailRule()],
+				telefono: [required(), telefonoRule()]
+			}
 		);
 		if (Object.keys(errs).length > 0) {
 			erroresDatos = errs;
@@ -70,7 +80,7 @@
 			auth.actualizar({
 				nombre: perfil.nombre ?? nombre.trim(),
 				email: perfil.email ?? email.trim(),
-				telefono: perfil.telefono ?? (telefono.trim() || null),
+				telefono: perfil.telefono ?? telefono.trim(),
 				...(perfil.email_verificado !== undefined && {
 					email_verificado: perfil.email_verificado
 				})
@@ -149,7 +159,13 @@
 					error={erroresDatos.email}
 				/>
 				<div>
-					<FormField label="Teléfono (opcional)" type="tel" bind:value={telefono} />
+					<FormField
+						label="Teléfono"
+						type="tel"
+						required
+						bind:value={telefono}
+						error={erroresDatos.telefono}
+					/>
 					<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
 						Solo lo ven los comercios donde reservás, para recordarte el turno por WhatsApp.
 					</p>

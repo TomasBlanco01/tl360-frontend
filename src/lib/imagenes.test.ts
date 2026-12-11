@@ -61,12 +61,13 @@ describe('comprimirImagen', () => {
 });
 
 describe('subirImagen', () => {
-	it('sube la imagen comprimida tal cual y devuelve la URL pública', async () => {
-		const fetchMock = vi.fn(async () => respuesta(201, { id: 42 }));
+	it('sube la imagen comprimida tal cual y devuelve la URL de Cloudinary', async () => {
+		const enCloudinary = 'https://res.cloudinary.com/demo/image/upload/v1/tl360/a.webp';
+		const fetchMock = vi.fn(async () => respuesta(201, { url: enCloudinary }));
 		vi.stubGlobal('fetch', fetchMock);
 		const { subirImagen } = await conModoMock('false', () => import('./imagenes'));
 		const url = await subirImagen(new File(['x'], 'foto.jpg', { type: 'image/jpeg' }));
-		expect(url).toBe('http://api.test/api/imagenes/42');
+		expect(url).toBe(enCloudinary);
 		const [destino, opciones] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 		expect(destino).toBe('http://api.test/api/imagenes');
 		expect(opciones.method).toBe('POST');

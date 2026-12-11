@@ -128,8 +128,17 @@ describe('estaAbiertoAhora', () => {
 });
 
 describe('servicios y profesionales', () => {
-	it('un servicio largo tiene que terminar antes del cierre, con la grilla del comercio', () => {
-		expect(generarSlots('09:00-12:00', 30, 90)).toEqual(['09:00', '09:30', '10:00', '10:30']);
+	it('la grilla avanza según la duración del servicio y termina antes del cierre', () => {
+		// Color de 90 min: 09:00 y 10:30 (termina 12:00); un corte de 30 sigue de a media hora.
+		expect(generarSlots('09:00-12:00', 90)).toEqual(['09:00', '10:30']);
+		expect(slotsDelDia('2026-10-12', { Lunes: ['09:00-12:00'] }, 30, 90)).toEqual([
+			'09:00',
+			'10:30'
+		]);
+		expect(slotsDelDia('2026-10-12', { Lunes: ['09:00-10:00'] }, 30, 30)).toEqual([
+			'09:00',
+			'09:30'
+		]);
 	});
 	const ocupados = [
 		{ hora: '09:00', duracion_min: 90, profesional_id: 1 },

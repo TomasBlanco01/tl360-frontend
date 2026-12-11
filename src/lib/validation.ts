@@ -45,6 +45,22 @@ export const telefonoSoloDigitos =
 		return /^[0-9]{6,15}$/.test(v) ? null : message;
 	};
 
+/**
+ * Teléfono de la cuenta (registro y Mi cuenta), misma regla que `telefono_valido` del backend:
+ * dígitos con espacios, guiones, puntos, paréntesis y un `+` inicial; 6 a 15 dígitos y hasta 20
+ * caracteres. Vacío lo resuelve `required`.
+ */
+export function esTelefonoValido(valor: string): boolean {
+	const v = valor.trim();
+	const digitos = v.replace(/\D/g, '').length;
+	return /^\+?[0-9 .()-]+$/.test(v) && digitos >= 6 && digitos <= 15 && v.length <= 20;
+}
+
+export const telefono =
+	(message = 'Ingresá un teléfono válido, por ejemplo 2392 411234'): Validator =>
+	(value) =>
+		value.trim() === '' || esTelefonoValido(value) ? null : message;
+
 /** Parte corta (característica, 2 a 5 dígitos) del teléfono principal de dos campos. */
 export const caracteristicaTelefono =
 	(message = 'Usá solo números, sin espacios ni guiones'): Validator =>

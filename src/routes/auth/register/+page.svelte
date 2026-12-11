@@ -2,7 +2,13 @@
 	import { goto } from '$app/navigation';
 	import { fly } from 'svelte/transition';
 	import { api, ApiError } from '$lib/api';
-	import { validateForm, required, email as emailRule, passwordSegura } from '$lib/validation';
+	import {
+		validateForm,
+		required,
+		email as emailRule,
+		passwordSegura,
+		telefono as telefonoRule
+	} from '$lib/validation';
 	import FormField from '$lib/components/FormField.svelte';
 	import RequisitosPassword from '$lib/components/RequisitosPassword.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -10,6 +16,7 @@
 	let values = $state({
 		nombre: '',
 		email: '',
+		telefono: '',
 		contraseña: '',
 		confirmar: '',
 		rol: 'cliente'
@@ -23,6 +30,7 @@
 		errors = validateForm(values, {
 			nombre: [required()],
 			email: [required(), emailRule()],
+			telefono: [required(), telefonoRule()],
 			contraseña: [required(), passwordSegura()],
 			confirmar: [required()]
 		});
@@ -38,6 +46,7 @@
 			const res = await api.post<{ token_verificacion?: string }>('/auth/register', {
 				nombre: values.nombre,
 				email: values.email,
+				telefono: values.telefono.trim(),
 				contraseña: values.contraseña,
 				rol: values.rol
 			});
@@ -90,6 +99,19 @@
 				bind:value={values.email}
 				error={errors.email}
 			/>
+			<div>
+				<FormField
+					label="Teléfono"
+					type="tel"
+					required
+					placeholder="2392 411234"
+					bind:value={values.telefono}
+					error={errors.telefono}
+				/>
+				<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+					Para que el comercio pueda avisarte rápido de tu turno (por ejemplo, por WhatsApp).
+				</p>
+			</div>
 			<div>
 				<FormField
 					label="Contraseña"

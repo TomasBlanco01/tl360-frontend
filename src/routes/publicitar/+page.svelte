@@ -26,7 +26,6 @@
 		const contacto = form.contacto.trim();
 		const titulo = form.titulo.trim();
 		const mensaje = form.mensaje.trim();
-		const imagen = form.imagen.trim();
 		if (nombre.length < 2) {
 			error = 'Contanos tu nombre o el de la organización.';
 			return;
@@ -43,11 +42,6 @@
 			error = 'Contanos brevemente qué querés difundir (mínimo 10 caracteres).';
 			return;
 		}
-		// data: solo aparece en modo mock, donde la imagen subida no sale del navegador.
-		if (imagen && !/^(https?:\/\/|data:image\/)/i.test(imagen)) {
-			error = 'La imagen tiene que ser un enlace que empiece con http:// o https://.';
-			return;
-		}
 		enviando = true;
 		try {
 			// RF-06: la difusión queda pendiente hasta que la plataforma la aprueba.
@@ -55,7 +49,7 @@
 				tipo: form.tipo,
 				titulo,
 				descripcion: mensaje,
-				url_imagen: imagen || null,
+				url_imagen: form.imagen || null,
 				solicitante_nombre: nombre,
 				solicitante_contacto: contacto
 			});
@@ -155,14 +149,17 @@
 						class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
 					></textarea>
 				</div>
-				<FormField
-					label="Imagen (enlace, opcional)"
-					bind:value={form.imagen}
-					placeholder="https://…"
-				/>
 				<!-- Subir archivos exige cuenta (la difusión en sí se puede pedir sin cuenta). -->
 				{#if auth.user}
-					<SubirImagen etiqueta="o subí una imagen" onsubida={(url) => (form.imagen = url)} />
+					<SubirImagen
+						etiqueta="Subir imagen (opcional)"
+						vista={form.imagen}
+						onsubida={(url) => (form.imagen = url)}
+					/>
+				{:else}
+					<p class="text-xs text-gray-500 dark:text-gray-400">
+						Para adjuntar una imagen, iniciá sesión.
+					</p>
 				{/if}
 
 				{#if error}

@@ -31,7 +31,13 @@ const detectar = detectarEstado as ReturnType<typeof vi.fn>;
 const activarPush = activar as ReturnType<typeof vi.fn>;
 const desactivarPush = desactivar as ReturnType<typeof vi.fn>;
 
-const ana = { id: 3, nombre: 'Ana Pérez', email: 'ana@test.com', rol: 'cliente' as const };
+const ana = {
+	id: 3,
+	nombre: 'Ana Pérez',
+	email: 'ana@test.com',
+	rol: 'cliente' as const,
+	telefono: '2392 400000'
+};
 
 /** Fecha local a `dias` de hoy (positivo = futuro), en formato ISO corto. */
 function iso(dias: number): string {
@@ -411,9 +417,13 @@ describe('Mi cuenta', () => {
 			expect(await screen.findByText('Datos actualizados correctamente.')).toBeInTheDocument();
 		});
 
-		it('el teléfono es opcional y se guarda con los datos', async () => {
+		it('el teléfono es obligatorio y se guarda con los datos', async () => {
 			put.mockResolvedValue({ ...ana, telefono: '2392 411234' });
 			await abrirMisDatos();
+			await userEvent.clear(screen.getByLabelText(/Teléfono/));
+			await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+			expect(await screen.findByText('Este campo es obligatorio')).toBeInTheDocument();
+			expect(put).not.toHaveBeenCalled();
 			await userEvent.type(screen.getByLabelText(/Teléfono/), '2392 411234');
 			await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
 			await vi.waitFor(() =>

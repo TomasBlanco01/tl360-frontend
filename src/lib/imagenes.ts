@@ -1,4 +1,4 @@
-import { PUBLIC_API_URL, PUBLIC_MOCK_MODE } from '$env/static/public';
+import { PUBLIC_MOCK_MODE } from '$env/static/public';
 import { api } from '$lib/api';
 
 /** Lado mayor de la imagen guardada: alcanza para la galería y la portada en pantallas grandes. */
@@ -46,12 +46,12 @@ const aDataUrl = (blob: Blob) =>
 		lector.readAsDataURL(blob);
 	});
 
-/** Comprime la imagen, la sube y devuelve la URL con la que se muestra. */
+/** Comprime la imagen, la sube (el backend la guarda en Cloudinary) y devuelve su URL. */
 export async function subirImagen(archivo: File): Promise<string> {
 	if (!archivo.type.startsWith('image/')) throw new Error('Elegí un archivo de imagen.');
 	const blob = await comprimirImagen(archivo);
 	// En modo mock no hay backend: la imagen queda guardada en la misma URL (data:).
 	if (PUBLIC_MOCK_MODE === 'true') return aDataUrl(blob);
-	const { id } = await api.subir<{ id: number }>('/imagenes', blob);
-	return `${PUBLIC_API_URL}/api/imagenes/${id}`;
+	const { url } = await api.subir<{ url: string }>('/imagenes', blob);
+	return url;
 }

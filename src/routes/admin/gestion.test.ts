@@ -11,6 +11,17 @@ vi.mock('$lib/api', async (original) => {
 	return { ...real, api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } };
 });
 
+// La subida real comprime con canvas y llama al backend: acá devuelve una URL de Cloudinary.
+vi.mock('$lib/imagenes', () => ({
+	subirImagen: vi.fn(async (archivo: File) => `https://res.cloudinary.com/demo/${archivo.name}`)
+}));
+
+const subir = async (nombre: string) =>
+	userEvent.upload(
+		await screen.findByLabelText(/^Subir imagen/),
+		new File(['x'], nombre, { type: 'image/jpeg' })
+	);
+
 const get = api.get as ReturnType<typeof vi.fn>;
 const post = api.post as ReturnType<typeof vi.fn>;
 const put = api.put as ReturnType<typeof vi.fn>;
@@ -606,7 +617,7 @@ describe('solapa Publicidades (RF-06)', () => {
 		);
 	});
 
-	it('exige comercio, título, descripción e imagen http(s) en ese orden', async () => {
+	it('exige comercio, título, descripción e imagen en ese orden', async () => {
 		await abrir('Publicidades');
 		const publicar = () => userEvent.click(screen.getByRole('button', { name: 'Publicar' }));
 		await publicar();
@@ -619,7 +630,6 @@ describe('solapa Publicidades (RF-06)', () => {
 		await publicar();
 		expect(await screen.findByText('La descripción es obligatoria.')).toBeInTheDocument();
 		await userEvent.type(screen.getByLabelText(/^Descripción ?[*]$/), 'Sábado en la plaza');
-		await userEvent.type(screen.getByLabelText(/^URL de imagen ?[*]$/), 'ftp://x.com/a.png');
 		await publicar();
 		expect(await screen.findByText(/La imagen es obligatoria/)).toBeInTheDocument();
 		expect(post).not.toHaveBeenCalled();
@@ -632,14 +642,14 @@ describe('solapa Publicidades (RF-06)', () => {
 		await elegirComercio();
 		await userEvent.type(screen.getByLabelText(/^Título/), 'Promo');
 		await userEvent.type(screen.getByLabelText(/^Descripción/), 'Descuento');
-		await userEvent.type(screen.getByLabelText(/^URL de imagen/), 'http://x.com/p.png');
+		await subir('p.png');
 		await userEvent.click(screen.getByRole('button', { name: 'Publicar' }));
 		await vi.waitFor(() =>
 			expect(post).toHaveBeenCalledWith('/publicidades', {
 				empresa_id: 7,
 				titulo: 'Promo',
 				descripcion: 'Descuento',
-				url_imagen: 'http://x.com/p.png'
+				url_imagen: 'https://res.cloudinary.com/demo/p.png'
 			})
 		);
 		await vi.waitFor(() => expect(llamadasA('/publicidades?estado=pendiente')).toBe(2));
@@ -653,7 +663,7 @@ describe('solapa Publicidades (RF-06)', () => {
 		await elegirComercio();
 		await userEvent.type(screen.getByLabelText(/^Título/), 'Promo');
 		await userEvent.type(screen.getByLabelText(/^Descripción/), 'Ayuda');
-		await userEvent.type(screen.getByLabelText(/^URL de imagen/), 'https://x.com/a.jpg');
+		await subir('a.jpg');
 		await userEvent.click(screen.getByRole('button', { name: 'Publicar' }));
 		expect(await screen.findByText('El rubro indicado no existe')).toBeInTheDocument();
 	});

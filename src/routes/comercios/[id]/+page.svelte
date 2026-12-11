@@ -9,7 +9,7 @@
 	import { enlaceLlamada, enlaceWhatsApp, formatearTelefono } from '$lib/contacto';
 	import { urlReservar } from '$lib/slug';
 	import { metaFicha } from '$lib/og';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { PageProps } from './$types';
 	import { formatearFechaAR } from '$lib/validation';
 	import { toast } from '$lib/components/toast.svelte';
@@ -101,6 +101,15 @@
 	// RF-13: solo se califica un turno propio ya realizado, y una sola vez por turno.
 	let turnosCalificables = $state<MiTurno[]>([]);
 	let turnoCalificar = $state<number | null>(null);
+
+	/**
+	 * El botón "Calificar" de Mi cuenta llega con #opiniones, pero la sección recién existe cuando
+	 * termina de cargar la ficha (el navegador ya no la encuentra): se lleva la vista al montarla.
+	 */
+	function irSiEsElDestino(seccion: HTMLElement) {
+		if (page.url.hash === `#${seccion.id}`)
+			tick().then(() => seccion.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+	}
 
 	function yaPasoSuHorario(fecha: string, hora: string): boolean {
 		return new Date(`${fecha}T${hora}`).getTime() < Date.now();
@@ -646,7 +655,11 @@
 				{/if}
 			</div>
 
-			<div id="opiniones" class="mt-5 border-t border-gray-100 pt-5 dark:border-gray-800">
+			<div
+				id="opiniones"
+				use:irSiEsElDestino
+				class="mt-5 border-t border-gray-100 pt-5 dark:border-gray-800"
+			>
 				<p class="mb-3 text-xs font-semibold text-gray-400 uppercase dark:text-gray-500">
 					Opiniones
 				</p>

@@ -4,8 +4,14 @@
 
 	let {
 		onsubida,
-		etiqueta = 'Subir foto'
-	}: { onsubida: (url: string) => void; etiqueta?: string } = $props();
+		etiqueta = 'Subir foto',
+		vista = ''
+	}: {
+		onsubida: (url: string) => void;
+		etiqueta?: string;
+		/** URL de la imagen ya subida: se muestra en miniatura. */
+		vista?: string;
+	} = $props();
 
 	let subiendo = $state(false);
 
@@ -24,11 +30,18 @@
 	}
 </script>
 
+{#if vista}
+	<img
+		src={vista}
+		alt="Imagen subida"
+		class="h-24 w-auto max-w-full rounded-lg border border-gray-200 object-cover dark:border-gray-700"
+	/>
+{/if}
 <label
 	class="inline-flex cursor-pointer items-center text-xs font-medium text-brand-600 focus-within:underline hover:underline dark:text-brand-400 {subiendo
 		? 'pointer-events-none opacity-60'
 		: ''}"
 >
-	{subiendo ? 'Subiendo…' : etiqueta}
+	{subiendo ? 'Subiendo…' : vista ? 'Cambiar imagen' : etiqueta}
 	<input type="file" accept="image/*" class="sr-only" disabled={subiendo} onchange={elegir} />
 </label>

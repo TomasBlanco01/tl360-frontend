@@ -164,8 +164,9 @@ describe('mock: turnos', () => {
 		const { llamar } = await nuevo();
 		const r = await llamar('POST', '/turnos/reservar', reserva);
 		expect(r.status).toBe(201);
+		// Sin profesional elegido se asigna el primero libre (Emanuel), por un paso del comercio.
 		expect((await llamar('GET', '/turnos/ocupados?empresa_id=1&fecha=2026-10-13')).data).toEqual([
-			{ hora: '10:00' }
+			{ hora: '10:00', duracion_min: 30, profesional_id: 1 }
 		]);
 		const mios = (await llamar('GET', '/turnos/mis-turnos')).data;
 		// El mock arranca con un turno histórico (para RF-13) más el recién reservado.
@@ -245,8 +246,9 @@ describe('mock: turnos', () => {
 	it('cancelar libera el slot para otros clientes (1.5)', async () => {
 		const { llamar } = await nuevo();
 		const id = (await llamar('POST', '/turnos/reservar', reserva)).data.id;
+		// Sin profesional elegido se asigna el primero libre (Emanuel), por un paso del comercio.
 		expect((await llamar('GET', '/turnos/ocupados?empresa_id=1&fecha=2026-10-13')).data).toEqual([
-			{ hora: '10:00' }
+			{ hora: '10:00', duracion_min: 30, profesional_id: 1 }
 		]);
 		await llamar('DELETE', `/turnos/cancelar/${id}`);
 		expect((await llamar('GET', '/turnos/ocupados?empresa_id=1&fecha=2026-10-13')).data).toEqual(
@@ -254,11 +256,49 @@ describe('mock: turnos', () => {
 		);
 	});
 
-	it('reservar dos veces el mismo slot da 409 (concurrencia)', async () => {
+	it('el mismo horario se llena cuando no queda ningún profesional libre (concurrencia)', async () => {
 		const { llamar } = await nuevo();
+		// La peluquería tiene dos profesionales: entran dos reservas a la misma hora, la tercera no.
 		expect((await llamar('POST', '/turnos/reservar', reserva)).status).toBe(201);
-		const doble = await llamar('POST', '/turnos/reservar', reserva);
-		expect(doble.status).toBe(409);
+		expect((await llamar('POST', '/turnos/reservar', reserva)).status).toBe(201);
+		expect((await llamar('POST', '/turnos/reservar', reserva)).status).toBe(409);
+		// Un comercio sin profesionales (abre a las 10:00) tiene una sola agenda.
+		const sinProfesionales = { ...reserva, empresa_id: 2 };
+		expect((await llamar('POST', '/turnos/reservar', sinProfesionales)).status).toBe(201);
+		expect((await llamar('POST', '/turnos/reservar', sinProfesionales)).status).toBe(409);
+	});
+
+	it('el mismo servicio con profesionales distintos se puede tomar a la misma hora', async () => {
+		const { llamar } = await nuevo();
+		const corte = { ...reserva, servicio_id: 1 };
+		expect((await llamar('POST', '/turnos/reservar', { ...corte, profesional_id: 1 })).status).toBe(
+			201
+		);
+		expect((await llamar('POST', '/turnos/reservar', { ...corte, profesional_id: 2 })).status).toBe(
+			201
+		);
+		expect((await llamar('POST', '/turnos/reservar', { ...corte, profesional_id: 1 })).status).toBe(
+			409
+		);
+	});
+
+	it('un servicio largo se ofrece en la grilla de su duración y ocupa todo ese tiempo', async () => {
+		const { llamar } = await nuevo();
+		// Color (90 min) con Emanuel a las 09:00: a las 09:30 no entra (fuera de su grilla) y a las
+		// 10:00 un corte con Emanuel choca; con Sofía, sí.
+		const color = { ...reserva, hora: '09:00', servicio_id: 2, profesional_id: 1 };
+		expect((await llamar('POST', '/turnos/reservar', color)).status).toBe(201);
+		expect(
+			(await llamar('POST', '/turnos/reservar', { ...color, hora: '09:30', profesional_id: 2 }))
+				.status
+		).toBe(400);
+		const corte = { ...reserva, servicio_id: 1 };
+		expect((await llamar('POST', '/turnos/reservar', { ...corte, profesional_id: 1 })).status).toBe(
+			409
+		);
+		expect((await llamar('POST', '/turnos/reservar', { ...corte, profesional_id: 2 })).status).toBe(
+			201
+		);
 	});
 });
 
@@ -290,6 +330,7 @@ describe('mock: cuentas', () => {
 		const reg = await llamar('POST', '/auth/register', {
 			nombre: 'Ana',
 			email: 'ana@comercio.com',
+			telefono: '2392 411234',
 			contraseña: 'Clave1234',
 			rol: 'comercio'
 		});
@@ -328,6 +369,7 @@ describe('mock: cuentas', () => {
 		const reg = await llamar('POST', '/auth/register', {
 			nombre: 'Beto',
 			email: 'beto@x.com',
+			telefono: '2392 411234',
 			contraseña: 'Clave1234'
 		});
 		const id = reg.data.user.id;
@@ -361,11 +403,13 @@ describe('mock: cuentas', () => {
 		const a = await llamar('POST', '/auth/register', {
 			nombre: 'Ana',
 			email: 'a@b.com',
+			telefono: '2392 411234',
 			contraseña: '123456'
 		});
 		const b = await llamar('POST', '/auth/register', {
 			nombre: 'Beto',
 			email: 'b@b.com',
+			telefono: '2392 411234',
 			contraseña: '123456'
 		});
 		expect(a.status).toBe(201);
@@ -401,6 +445,7 @@ describe('mock: verificación de correo (RF-01)', () => {
 		const reg = await llamar('POST', '/auth/register', {
 			nombre: 'Nueva',
 			email: 'nueva@b.com',
+			telefono: '2392 411234',
 			contraseña: 'Clave123'
 		});
 		expect(reg.status).toBe(201);
@@ -562,6 +607,7 @@ describe('mock: resumen del comercio', () => {
 		expect(r.status).toBe(200);
 		expect(r.data.turnos).toMatchObject({ turnos: 2, online: 1, mostrador: 1 });
 		expect(r.data.por_dia).toEqual([{ fecha, turnos: 2, cancelados: 0 }]);
+		expect(r.data.por_servicio).toEqual([{ servicio: null, turnos: 2, completados: 0 }]);
 		const invertido = await llamar('GET', `/empresas/1/resumen?desde=${fecha}&hasta=${hoyISO()}`);
 		expect(invertido.status).toBe(400);
 	});
@@ -620,16 +666,17 @@ describe('mock: turnos agendados por el comercio (RF-04)', () => {
 			})
 		);
 		// El mismo horario ya no se puede reservar ni volver a agendar.
+		// Quedó con el primer profesional libre (Emanuel): su horario ya no se puede volver a tomar.
+		const conEmanuel = { fecha, hora: '10:00', profesional_id: 1 };
 		expect(
-			(await llamar('POST', '/empresas/1/turnos', { fecha, hora: '10:00', cliente_nombre: 'Otro' }))
-				.status
+			(await llamar('POST', '/empresas/1/turnos', { ...conEmanuel, cliente_nombre: 'Otro' })).status
 		).toBe(409);
 		expect(
-			(await llamar('POST', '/turnos/reservar', { empresa_id: 1, fecha, hora: '10:00' })).status
+			(await llamar('POST', '/turnos/reservar', { ...conEmanuel, empresa_id: 1 })).status
 		).toBe(409);
 		await llamar('DELETE', `/turnos/cancelar/${creado.data.id}`);
 		expect(
-			(await llamar('POST', '/turnos/reservar', { empresa_id: 1, fecha, hora: '10:00' })).status
+			(await llamar('POST', '/turnos/reservar', { ...conEmanuel, empresa_id: 1 })).status
 		).toBe(201);
 	});
 

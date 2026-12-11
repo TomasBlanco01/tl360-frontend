@@ -16,6 +16,17 @@ vi.mock('$lib/api', async (original) => {
 	};
 });
 
+// La subida real comprime con canvas y llama al backend: acá devuelve una URL de Cloudinary.
+vi.mock('$lib/imagenes', () => ({
+	subirImagen: vi.fn(async (archivo: File) => `https://res.cloudinary.com/demo/${archivo.name}`)
+}));
+
+const subir = async (nombre: string) =>
+	userEvent.upload(
+		await screen.findByLabelText(/^Subir imagen/),
+		new File(['x'], nombre, { type: 'image/jpeg' })
+	);
+
 const get = api.get as ReturnType<typeof vi.fn>;
 const post = api.post as ReturnType<typeof vi.fn>;
 const put = api.put as ReturnType<typeof vi.fn>;
@@ -318,11 +329,17 @@ describe('Mi Ficha', () => {
 		);
 		expect(screen.getAllByPlaceholderText('Número')).toHaveLength(1);
 
-		expect(screen.getByDisplayValue('https://x.com/a.jpg')).toBeInTheDocument();
+		expect(screen.getByAltText('Foto 1 del local')).toHaveAttribute('src', 'https://x.com/a.jpg');
 		await userEvent.click(screen.getByRole('button', { name: 'Quitar foto' }));
-		expect(screen.queryByDisplayValue('https://x.com/a.jpg')).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole('button', { name: '+ pegar URL' }));
-		expect(screen.getAllByPlaceholderText('https://...')).toHaveLength(1);
+		expect(screen.queryByAltText('Foto 1 del local')).not.toBeInTheDocument();
+		await userEvent.upload(
+			screen.getByLabelText('+ subir foto'),
+			new File(['x'], 'b.jpg', { type: 'image/jpeg' })
+		);
+		expect(await screen.findByAltText('Foto 1 del local')).toHaveAttribute(
+			'src',
+			'https://res.cloudinary.com/demo/b.jpg'
+		);
 	});
 });
 
@@ -624,20 +641,25 @@ describe('Turnos recibidos', () => {
 			await userEvent.selectOptions(screen.getByLabelText('Servicio'), 'Color · 90 min');
 			await userEvent.selectOptions(screen.getByLabelText('Profesional'), 'Ana');
 			fireEvent.input(screen.getByLabelText(/^Fecha/), { target: { value: LUNES } });
-			// 90 min con cierre a las 12:00: de 09:30 a 10:30; Ana está ocupada de 09:00 a 09:30.
-			await screen.findByRole('option', { name: '09:30 hs' });
-			const opciones = screen
-				.getAllByRole('option')
-				.map((o) => o.textContent?.trim())
-				.filter((t) => t?.endsWith('hs'));
-			expect(opciones).toEqual(['09:30 hs', '10:00 hs', '10:30 hs']);
-			await userEvent.selectOptions(screen.getByLabelText(/^Hora/), '10:00');
+			// 90 min de 09:00 a 12:00: la grilla es 09:00 y 10:30; Ana está ocupada de 09:00 a 09:30.
+			await screen.findByRole('option', { name: '10:30 hs' });
+			const opciones = () =>
+				screen
+					.getAllByRole('option')
+					.map((o) => o.textContent?.trim())
+					.filter((t) => t?.endsWith('hs'));
+			expect(opciones()).toEqual(['10:30 hs']);
+			// Beto está libre: con él también entra a las 09:00.
+			await userEvent.selectOptions(screen.getByLabelText('Profesional'), 'Beto');
+			await vi.waitFor(() => expect(opciones()).toEqual(['09:00 hs', '10:30 hs']));
+			await userEvent.selectOptions(screen.getByLabelText('Profesional'), 'Ana');
+			await userEvent.selectOptions(screen.getByLabelText(/^Hora/), '10:30');
 			await userEvent.type(screen.getByLabelText(/Nombre de quien viene/), 'Rosa');
 			await userEvent.click(screen.getByRole('button', { name: 'Agendar turno' }));
 			await vi.waitFor(() =>
 				expect(post).toHaveBeenCalledWith(
 					'/empresas/2700/turnos',
-					expect.objectContaining({ hora: '10:00', servicio_id: 1, profesional_id: 5 })
+					expect.objectContaining({ hora: '10:30', servicio_id: 1, profesional_id: 5 })
 				)
 			);
 		});
@@ -645,38 +667,56 @@ describe('Turnos recibidos', () => {
 });
 
 describe('servicios y profesionales', () => {
-	it('se agregan, se quitan y se guardan junto con los existentes', async () => {
+	it('tienen su propia pestaña y cada sección se guarda por separado', async () => {
 		backend({
 			oferta: {
 				servicios: [{ id: 1, nombre: 'Corte', duracion_min: 30, precio: 8000 }],
 				profesionales: [{ id: 5, nombre: 'Ana' }]
 			}
 		});
-		put.mockImplementation(async (_url: string, body: unknown) => body);
+		put.mockImplementation(async (_url: string, body: Record<string, unknown>) => ({
+			servicios: [],
+			profesionales: [],
+			...body
+		}));
 		render(Negocio);
 		await abrirFicha();
-		await abrirPestania('Horarios');
+		await abrirPestania('Servicios');
 		expect(await screen.findByLabelText('Nombre del servicio 1')).toHaveValue('Corte');
+		// El precio se ve con separador de miles al lado del "$", pero se guarda el número.
+		expect(screen.getByLabelText('Precio del servicio 1 en pesos')).toHaveValue('8.000');
 
 		await userEvent.click(screen.getByRole('button', { name: '+ agregar servicio' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Guardar servicios' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('Falta el nombre del servicio 2.');
+		expect(put).not.toHaveBeenCalled();
+
 		await userEvent.type(screen.getByLabelText('Nombre del servicio 2'), 'Color');
 		await userEvent.clear(screen.getByLabelText('Duración del servicio 2 en minutos'));
 		await userEvent.type(screen.getByLabelText('Duración del servicio 2 en minutos'), '90');
-		await userEvent.click(screen.getByRole('button', { name: '+ agregar profesional' }));
-		await userEvent.click(screen.getByRole('button', { name: 'Guardar servicios' }));
-		expect(
-			await screen.findByText('Completá el nombre de cada servicio y profesional.')
-		).toBeInTheDocument();
-		expect(put).not.toHaveBeenCalled();
-
-		await userEvent.type(screen.getByLabelText('Nombre del profesional 2'), ' Beto ');
+		await userEvent.type(screen.getByLabelText('Precio del servicio 2 en pesos'), '$15a000');
+		expect(screen.getByLabelText('Precio del servicio 2 en pesos')).toHaveValue('15.000');
 		await userEvent.click(screen.getByRole('button', { name: 'Guardar servicios' }));
 		await vi.waitFor(() =>
 			expect(put).toHaveBeenCalledWith('/empresas/2700/servicios', {
 				servicios: [
 					{ id: 1, nombre: 'Corte', duracion_min: 30, precio: 8000 },
-					{ nombre: 'Color', duracion_min: 90, precio: null }
-				],
+					{ nombre: 'Color', duracion_min: 90, precio: 15000 }
+				]
+			})
+		);
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+		// El error de profesionales es suyo y no se mezcla con el de servicios.
+		await userEvent.click(screen.getByRole('button', { name: '+ agregar profesional' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Guardar profesionales' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent(
+			'Falta el nombre del profesional 2.'
+		);
+		await userEvent.type(screen.getByLabelText('Nombre del profesional 2'), ' Beto ');
+		await userEvent.click(screen.getByRole('button', { name: 'Guardar profesionales' }));
+		await vi.waitFor(() =>
+			expect(put).toHaveBeenLastCalledWith('/empresas/2700/servicios', {
 				profesionales: [{ id: 5, nombre: 'Ana' }, { nombre: 'Beto' }]
 			})
 		);
@@ -707,9 +747,7 @@ describe('Publicidades', () => {
 		const titulo = await screen.findByLabelText(/^Título/);
 		fireEvent.input(titulo, { target: { value: '2x1' } });
 		fireEvent.input(screen.getByLabelText(/^Descripción/), { target: { value: 'Este mes' } });
-		fireEvent.input(screen.getByLabelText(/^URL de imagen/), {
-			target: { value: 'https://x.com/banner.jpg' }
-		});
+		await subir('banner.jpg');
 		await userEvent.click(screen.getByRole('button', { name: 'Enviar a aprobación' }));
 
 		await vi.waitFor(() =>
@@ -717,7 +755,7 @@ describe('Publicidades', () => {
 				empresa_id: 2700,
 				titulo: '2x1',
 				descripcion: 'Este mes',
-				url_imagen: 'https://x.com/banner.jpg'
+				url_imagen: 'https://res.cloudinary.com/demo/banner.jpg'
 			})
 		);
 		expect(await screen.findByText('Pendiente de aprobación')).toBeInTheDocument();
@@ -763,9 +801,7 @@ describe('Publicidades', () => {
 	it('no envía sin título', async () => {
 		render(Negocio);
 		await abrirPestania('Publicidades');
-		fireEvent.input(await screen.findByLabelText(/^URL de imagen/), {
-			target: { value: 'https://x.com/a.jpg' }
-		});
+		await subir('a.jpg');
 		await userEvent.click(await screen.findByRole('button', { name: 'Enviar a aprobación' }));
 		expect(await screen.findByText('El título es obligatorio.')).toBeInTheDocument();
 		expect(post).not.toHaveBeenCalled();
@@ -775,24 +811,17 @@ describe('Publicidades', () => {
 		render(Negocio);
 		await abrirPestania('Publicidades');
 		fireEvent.input(await screen.findByLabelText(/^Título/), { target: { value: '2x1' } });
-		fireEvent.input(screen.getByLabelText(/^URL de imagen/), {
-			target: { value: 'https://x.com/a.jpg' }
-		});
+		await subir('a.jpg');
 		await userEvent.click(screen.getByRole('button', { name: 'Enviar a aprobación' }));
 		expect(await screen.findByText('La descripción es obligatoria.')).toBeInTheDocument();
 		expect(post).not.toHaveBeenCalled();
 	}, 10000);
 
-	it('exige url_imagen válida además del título', async () => {
+	it('exige subir la imagen además del título', async () => {
 		render(Negocio);
 		await abrirPestania('Publicidades');
 		fireEvent.input(await screen.findByLabelText(/^Título/), { target: { value: '2x1' } });
 		fireEvent.input(screen.getByLabelText(/^Descripción/), { target: { value: 'Este mes' } });
-		await userEvent.click(screen.getByRole('button', { name: 'Enviar a aprobación' }));
-		expect(await screen.findByText(/La imagen es obligatoria/)).toBeInTheDocument();
-		expect(post).not.toHaveBeenCalled();
-
-		fireEvent.input(screen.getByLabelText(/^URL de imagen/), { target: { value: 'no-es-url' } });
 		await userEvent.click(screen.getByRole('button', { name: 'Enviar a aprobación' }));
 		expect(await screen.findByText(/La imagen es obligatoria/)).toBeInTheDocument();
 		expect(post).not.toHaveBeenCalled();
@@ -845,15 +874,6 @@ describe('validaciones de ficha (redes y filas vacías)', () => {
 		expect(put).not.toHaveBeenCalled();
 	}, 10000);
 
-	it('exige completar o quitar la fila de foto vacía antes de guardar', async () => {
-		render(Negocio);
-		await abrirFicha();
-		await userEvent.click(screen.getByRole('button', { name: '+ pegar URL' }));
-		await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
-		expect(await screen.findByText(/fila de foto vacía/)).toBeInTheDocument();
-		expect(put).not.toHaveBeenCalled();
-	}, 10000);
-
 	it('exige completar o quitar la fila de teléfono vacía antes de guardar', async () => {
 		render(Negocio);
 		await abrirFicha();
@@ -894,7 +914,30 @@ describe('filtro de turnos por día', () => {
 		fireEvent.input(screen.getByLabelText('Filtrar por día'), {
 			target: { value: '2026-10-20' }
 		});
-		expect(await screen.findByText('No hay turnos para ese día')).toBeInTheDocument();
+		expect(await screen.findByText('No hay turnos con esos filtros')).toBeInTheDocument();
+	});
+
+	it('cada profesional puede ver solo sus turnos', async () => {
+		backend({
+			turnos: [
+				{ ...agenda[0], profesional: 'Emanuel', servicio: 'Corte' },
+				{ ...agenda[1], profesional: 'Sofía', servicio: 'Corte' }
+			]
+		});
+		render(Negocio);
+		await screen.findByText('Ana');
+		await userEvent.selectOptions(screen.getByLabelText('Profesional'), 'Sofía');
+		await vi.waitFor(() => expect(screen.queryByText('Ana')).not.toBeInTheDocument());
+		expect(screen.getByText('Beto')).toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+		expect(await screen.findByText('Ana')).toBeInTheDocument();
+	});
+
+	it('sin profesionales no muestra ese filtro', async () => {
+		backend({ turnos: agenda });
+		render(Negocio);
+		await screen.findByText('Ana');
+		expect(screen.queryByLabelText('Profesional')).not.toBeInTheDocument();
 	});
 });
 
@@ -948,7 +991,11 @@ describe('resumen de actividad', () => {
 		calificaciones: 4,
 		calificacion_promedio: 4.5,
 		favoritos_nuevos: 2,
-		por_dia: [{ fecha: '2026-11-03', turnos: 4, cancelados: 1 }]
+		por_dia: [{ fecha: '2026-11-03', turnos: 4, cancelados: 1 }],
+		por_servicio: [
+			{ servicio: 'Corte', turnos: 9, completados: 5 },
+			{ servicio: null, turnos: 3, completados: 1 }
+		]
 	};
 
 	function conResumen(r: unknown = resumen) {
@@ -966,7 +1013,7 @@ describe('resumen de actividad', () => {
 		conResumen();
 		render(Negocio);
 		await abrirPestania('Resumen');
-		expect(await screen.findByText('Atendidos')).toBeInTheDocument();
+		expect(await screen.findByText('Favoritos nuevos')).toBeInTheDocument();
 		const desde = new Date(hoyISO() + 'T12:00:00');
 		desde.setDate(desde.getDate() - 29);
 		expect(get).toHaveBeenCalledWith(
@@ -975,6 +1022,9 @@ describe('resumen de actividad', () => {
 		expect(screen.getByText('12')).toBeInTheDocument();
 		expect(screen.getByText('Mostrador').nextElementSibling).toHaveTextContent('3');
 		expect(screen.getByText(/Puntaje promedio del período/)).toHaveTextContent('4.5');
+		const porServicio = screen.getByRole('table', { name: 'Por servicio' });
+		expect(porServicio).toHaveTextContent('Corte95');
+		expect(porServicio).toHaveTextContent('Sin servicio31');
 		expect(screen.getByRole('button', { name: 'Descargar PDF' })).toBeInTheDocument();
 	});
 
@@ -982,7 +1032,7 @@ describe('resumen de actividad', () => {
 		conResumen();
 		render(Negocio);
 		await abrirPestania('Resumen');
-		await screen.findByText('Atendidos');
+		await screen.findByText('Favoritos nuevos');
 		await userEvent.click(screen.getByRole('button', { name: 'Última semana' }));
 		const desde = new Date(hoyISO() + 'T12:00:00');
 		desde.setDate(desde.getDate() - 6);

@@ -54,13 +54,10 @@ describe('canal público de difusión (RF-06)', () => {
 		expect(post).not.toHaveBeenCalled();
 	});
 
-	it('una imagen que no es http(s) no se envía', async () => {
+	it('sin sesión no ofrece subir imagen', async () => {
 		render(Page);
-		await llenar();
-		await userEvent.type(screen.getByLabelText(/Imagen/), 'javascript:alert(1)');
-		await userEvent.click(screen.getByRole('button', { name: 'Enviar solicitud' }));
-		expect(await screen.findByRole('alert')).toHaveTextContent('http');
-		expect(post).not.toHaveBeenCalled();
+		expect(screen.queryByLabelText(/Subir imagen/)).not.toBeInTheDocument();
+		expect(screen.getByText(/Para adjuntar una imagen, iniciá sesión/)).toBeInTheDocument();
 	});
 
 	it('muestra el aviso del backend si el contacto ya tiene una pendiente', async () => {

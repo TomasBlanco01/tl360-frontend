@@ -7,6 +7,7 @@ import {
 	esConstanciaValida,
 	esCuitValido,
 	esPasswordSegura,
+	esTelefonoValido,
 	esTurnoPasado,
 	formatearFechaAR,
 	numericPositive,
@@ -70,6 +71,19 @@ describe('telefonoSoloDigitos (RF-02, guardar ficha)', () => {
 	);
 	it('vacío no es error (lo decide required)', () => {
 		expect(telefonoSoloDigitos()('')).toBeNull();
+	});
+});
+
+describe('esTelefonoValido (teléfono de la cuenta, igual que el backend)', () => {
+	it('acepta los formatos habituales', () => {
+		for (const t of ['2392 411234', '+54 9 2392 41-1234', '(2392) 411.234', '123456']) {
+			expect(esTelefonoValido(t), t).toBe(true);
+		}
+	});
+	it('rechaza letras, pocos o demasiados dígitos y el + en el medio', () => {
+		for (const t of ['llamame', '12345', '1234567890123456', '2392+411234', '']) {
+			expect(esTelefonoValido(t), t).toBe(false);
+		}
 	});
 });
 

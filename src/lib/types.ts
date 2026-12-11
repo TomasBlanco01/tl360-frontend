@@ -149,6 +149,8 @@ export interface ResumenComercio {
 	calificacion_promedio: number | null;
 	favoritos_nuevos: number;
 	por_dia: { fecha: string; turnos: number; cancelados: number }[];
+	/** Turnos tomados (sin cancelados) y atendidos de cada servicio; `servicio: null` = sin servicio. */
+	por_servicio?: { servicio: string | null; turnos: number; completados: number }[];
 }
 
 /** Horarios agrupados por día: { "Lunes": ["09:00-13:00", "14:00-18:00"], ... } */

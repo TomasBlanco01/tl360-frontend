@@ -5,6 +5,7 @@ import type {
 	Empresa,
 	HorariosPorDia,
 	MiTurno,
+	Ocupado,
 	Oferta,
 	Publicidad,
 	ReporteAdmin,
@@ -19,7 +20,7 @@ import { slugify } from '$lib/slug';
 import { coincideBusqueda, normalizar, relevanciaBusqueda } from '$lib/busqueda';
 import { aEtiquetaCanoncia, normalizarEtiqueta } from '$lib/etiquetas';
 import { distanciaKm } from '$lib/geo';
-import { estaAbiertoAhora, nombreDia, slotsDelDia } from '$lib/turnos';
+import { estaAbiertoAhora, horaLibre, nombreDia, slotsDelDia } from '$lib/turnos';
 
 /**
  * Backend en memoria para PUBLIC_MOCK_MODE=true. No persiste entre recargas de página
@@ -34,6 +35,7 @@ import { estaAbiertoAhora, nombreDia, slotsDelDia } from '$lib/turnos';
 
 interface TurnoInterno extends MiTurno {
 	empresa_id: number;
+	profesional_id?: number | null;
 }
 
 let categorias: Rubro[] = structuredClone(categoriasSeed);
@@ -91,7 +93,11 @@ let turnos: TurnoInterno[] = [
 		estado: 'confirmado',
 		empresa_nombre: empresas[0].nombre,
 		empresa_id: empresas[0].id,
-		empresa_slug: empresas[0].slug
+		empresa_slug: empresas[0].slug,
+		servicio: 'Corte',
+		profesional: 'Emanuel',
+		profesional_id: 1,
+		duracion_min: 30
 	}
 ];
 const resenas: Record<number, Resena[]> = {};
@@ -161,11 +167,10 @@ const reportes: ReporteAdmin[] = [
 		creado_en: new Date(Date.now() - 8 * 86400000).toISOString()
 	}
 ];
-const ocupados: Record<string, string[]> = {};
+/** Horarios tomados por comercio y día ("empresa_fecha"), con su duración y profesional. */
+const ocupados: Record<string, Ocupado[]> = {};
 // Servicios y profesionales por comercio (GET/PUT /empresas/:id/servicios). La peluquería de
 // ejemplo arranca con algunos para que se vean en la ficha y al reservar.
-// shortcut: al reservar, el mock no descuenta la duración de cada servicio ni separa la agenda por
-// profesional (lo hace el backend real); si hace falta probarlo acá, guardarlo en `ocupados`.
 const ofertas: Record<number, Oferta> = {
 	1: {
 		servicios: [
@@ -356,7 +361,74 @@ let nextCategoriaId = categorias.length + 1;
 let nextEmpresaId = empresas.length + 1;
 let nextTurnoId = 1;
 // RF-04: turnos que el comercio agenda a mano para alguien sin cuenta.
-let turnosAgendados: (TurnoRecibido & { empresa_id: number })[] = [];
+let turnosAgendados: (TurnoRecibido & { empresa_id: number; profesional_id?: number | null })[] =
+	[];
+
+/**
+ * Igual que el backend al reservar o agendar: el turno dura lo que su servicio (o un paso del
+ * comercio), cae en la grilla de esa duración y ocupa solo la agenda de su profesional. Sin
+ * profesional elegido se asigna el primero libre; así Corte con Emanuel y Corte con Sofía pueden ser
+ * a la misma hora. Devuelve el error a responder o el lugar tomado.
+ */
+function tomarHorario(
+	e: Empresa,
+	fecha: string,
+	hora: string,
+	servicioId: unknown,
+	profesionalId: unknown,
+	ocupado = 'Ese horario ya fue reservado. Elegí otro.'
+):
+	| { error: Response }
+	| {
+			duracion_min: number | null;
+			servicio: string | null;
+			profesional: string | null;
+			profesional_id: number | null;
+	  } {
+	const oferta = ofertas[e.id] ?? { servicios: [], profesionales: [] };
+	const servicio = oferta.servicios.find((x) => x.id === Number(servicioId)) ?? null;
+	const paso = e.duracion_turno_min || 30;
+	const duracion = servicio?.duracion_min ?? paso;
+	if (!slotsDelDia(fecha, horarios[e.id] ?? {}, paso, duracion).includes(hora))
+		return {
+			error: errorJson(400, 'Ese horario no está disponible: elegí uno de la grilla del comercio')
+		};
+	const elegido =
+		profesionalId == null ? null : oferta.profesionales.find((p) => p.id === Number(profesionalId));
+	if (elegido === undefined)
+		return { error: errorJson(400, 'Ese profesional no atiende en este comercio') };
+	const candidatos = elegido
+		? [elegido]
+		: oferta.profesionales.length > 0
+			? oferta.profesionales
+			: [null];
+	const key = `${e.id}_${fecha}`;
+	const profesional = candidatos.find((p) =>
+		horaLibre(hora, duracion, ocupados[key] ?? [], [p?.id ?? null])
+	);
+	if (profesional === undefined) return { error: errorJson(409, ocupado) };
+	const profesional_id = profesional?.id ?? null;
+	ocupados[key] = [...(ocupados[key] ?? []), { hora, duracion_min: duracion, profesional_id }];
+	return {
+		duracion_min: servicio ? duracion : null,
+		servicio: servicio?.nombre ?? null,
+		profesional: profesional?.nombre ?? null,
+		profesional_id
+	};
+}
+
+/** Libera el horario de un turno cancelado (el de su profesional). */
+function liberarHorario(
+	t: { fecha: string; hora: string; profesional_id?: number | null },
+	empresaId: number
+) {
+	const key = `${empresaId}_${t.fecha}`;
+	const i = (ocupados[key] ?? []).findIndex(
+		(o) => o.hora === t.hora && o.profesional_id === (t.profesional_id ?? null)
+	);
+	if (i >= 0) ocupados[key].splice(i, 1);
+	if (ocupados[key]?.length === 0) delete ocupados[key];
+}
 let nextUsuarioId = 1010;
 let horasRecordatorioMock = 24;
 
@@ -387,21 +459,30 @@ function turnosDemo(): TurnoRecibido[] {
 			hora: '10:00',
 			estado: 'confirmado',
 			cliente_nombre: 'Martina Gómez',
-			cliente_telefono: '2392 411234'
+			cliente_telefono: '2392 411234',
+			servicio: 'Corte',
+			profesional: 'Emanuel',
+			duracion_min: 30
 		},
 		{
 			id: 9002,
 			fecha: '2026-10-20',
-			hora: '10:30',
+			hora: '10:00',
 			estado: 'confirmado',
-			cliente_nombre: 'Juan Pérez'
+			cliente_nombre: 'Juan Pérez',
+			servicio: 'Corte',
+			profesional: 'Sofía',
+			duracion_min: 30
 		},
 		{
 			id: 9003,
 			fecha: '2026-10-21',
 			hora: '16:00',
 			estado: 'pendiente',
-			cliente_nombre: 'Carla Ruiz'
+			cliente_nombre: 'Carla Ruiz',
+			servicio: 'Color',
+			profesional: 'Sofía',
+			duracion_min: 90
 		}
 	];
 }
@@ -724,9 +805,11 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		const e = buscarEmpresa(m[1]);
 		if (!e) return errorJson(404, 'Empresa no encontrada');
 		const conId = <T extends { id?: number }>(x: T) => ({ ...x, id: x.id ?? nextOfertaId++ });
+		// Como el backend: la lista que no viene queda como está.
+		const actual = ofertas[e.id] ?? { servicios: [], profesionales: [] };
 		ofertas[e.id] = {
-			servicios: (body.servicios ?? []).map(conId),
-			profesionales: (body.profesionales ?? []).map(conId)
+			servicios: body.servicios ? body.servicios.map(conId) : actual.servicios,
+			profesionales: body.profesionales ? body.profesionales.map(conId) : actual.profesionales
 		};
 		return json(ofertas[e.id]);
 	}
@@ -758,7 +841,10 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 				cliente_nombre: usuariosSeed.cliente.nombre,
 				cliente_email: usuariosSeed.cliente.email,
 				sin_cuenta: false,
-				origen: 'online' as const
+				origen: 'online' as const,
+				servicio: t.servicio ?? null,
+				profesional: t.profesional ?? null,
+				duracion_min: t.duracion_min ?? null
 			}));
 		const agendados = turnosAgendados
 			.filter((t) => t.empresa_id === e.id && t.estado !== 'cancelado')
@@ -782,11 +868,15 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		// hora dentro de una franja y en un múltiplo de la duración del turno.
 		const franjas = (horarios[e.id] ?? {})[nombreDia(fecha)] ?? [];
 		if (franjas.length === 0) return errorJson(400, 'El comercio no atiende ese día');
-		if (!slotsDelDia(fecha, horarios[e.id] ?? {}, e.duracion_turno_min || 30).includes(hora))
-			return errorJson(400, 'Ese horario no está disponible: elegí uno de la grilla del comercio');
-		const key = `${e.id}_${fecha}`;
-		if ((ocupados[key] ?? []).includes(hora)) return errorJson(409, 'Turno ya ocupado');
-		ocupados[key] = [...(ocupados[key] ?? []), hora];
+		const lugar = tomarHorario(
+			e,
+			fecha,
+			hora,
+			body.servicio_id,
+			body.profesional_id,
+			'Turno ya ocupado'
+		);
+		if ('error' in lugar) return lugar.error;
 		const id = nextTurnoId++;
 		turnosAgendados = [
 			...turnosAgendados,
@@ -801,7 +891,8 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 				cliente_telefono: String(body.cliente_telefono ?? '').trim() || null,
 				sin_cuenta: true,
 				origen: 'mostrador',
-				nota: String(body.nota ?? '').trim() || null
+				nota: String(body.nota ?? '').trim() || null,
+				...lugar
 			}
 		];
 		return json({ id, message: 'Turno agendado correctamente' }, 201);
@@ -820,10 +911,20 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		const delPeriodo = [
 			...turnos
 				.filter((t) => t.empresa_id === e.id)
-				.map((t) => ({ fecha: t.fecha, estado: t.estado, origen: 'online' as const })),
+				.map((t) => ({
+					fecha: t.fecha,
+					estado: t.estado,
+					origen: 'online' as const,
+					servicio: t.servicio ?? null
+				})),
 			...turnosAgendados
 				.filter((t) => t.empresa_id === e.id)
-				.map((t) => ({ fecha: t.fecha, estado: t.estado, origen: 'mostrador' as const }))
+				.map((t) => ({
+					fecha: t.fecha,
+					estado: t.estado,
+					origen: 'mostrador' as const,
+					servicio: t.servicio ?? null
+				}))
 		].filter((t) => t.fecha >= desde && t.fecha <= hasta);
 		const activos = delPeriodo.filter((t) => t.estado !== 'cancelado');
 		const porDia = new Map<string, { fecha: string; turnos: number; cancelados: number }>();
@@ -832,6 +933,20 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 			if (t.estado === 'cancelado') dia.cancelados++;
 			else dia.turnos++;
 			porDia.set(t.fecha, dia);
+		}
+		const porServicio = new Map<
+			string | null,
+			{ servicio: string | null; turnos: number; completados: number }
+		>();
+		for (const t of activos) {
+			const fila = porServicio.get(t.servicio) ?? {
+				servicio: t.servicio,
+				turnos: 0,
+				completados: 0
+			};
+			fila.turnos++;
+			if (t.estado === 'completado') fila.completados++;
+			porServicio.set(t.servicio, fila);
 		}
 		const resenasDe = resenas[e.id] ?? [];
 		const resumen: ResumenComercio = {
@@ -853,7 +968,10 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 				? Math.round((resenasDe.reduce((s, r) => s + r.puntaje, 0) / resenasDe.length) * 10) / 10
 				: null,
 			favoritos_nuevos: 0,
-			por_dia: [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha))
+			por_dia: [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha)),
+			por_servicio: [...porServicio.values()].sort(
+				(a, b) => b.turnos - a.turnos || (a.servicio === null ? 1 : b.servicio === null ? -1 : 0)
+			)
 		};
 		return json(resumen);
 	}
@@ -1200,7 +1318,7 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 	}
 	if (method === 'GET' && pathname === '/turnos/ocupados') {
 		const key = `${params.get('empresa_id')}_${params.get('fecha')}`;
-		return json((ocupados[key] ?? []).map((hora) => ({ hora })));
+		return json(ocupados[key] ?? []);
 	}
 	if (method === 'POST' && pathname === '/turnos/reservar') {
 		// Igual que el backend: la reserva online es de clientes.
@@ -1211,14 +1329,13 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 			);
 		const { empresa_id, fecha, hora } = body;
 		if (!empresa_id || !fecha || !hora) return errorJson(400, 'Faltan datos para reservar.');
-		const key = `${empresa_id}_${fecha}`;
-		// 1.5 Concurrencia: constraint único (empresa, fecha, hora) → 409 si ya está tomado.
-		if ((ocupados[key] ?? []).includes(hora)) {
-			return errorJson(409, 'Ese horario ya fue reservado. Elegí otro.');
-		}
-		ocupados[key] = [...(ocupados[key] ?? []), hora];
 		const empresa = empresas.find((e) => e.id === Number(empresa_id));
+		if (!empresa) return errorJson(404, 'Empresa no encontrada');
+		// 1.5 Concurrencia: el mismo horario del mismo profesional da 409.
+		const lugar = tomarHorario(empresa, fecha, hora, body.servicio_id, body.profesional_id);
+		if ('error' in lugar) return lugar.error;
 		const turno: TurnoInterno = {
+			...lugar,
 			id: nextTurnoId++,
 			fecha,
 			hora,
@@ -1235,17 +1352,14 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		const id = Number(m[1]);
 		const agendado = turnosAgendados.find((t) => t.id === id && t.estado !== 'cancelado');
 		if (agendado) {
-			const key = `${agendado.empresa_id}_${agendado.fecha}`;
-			ocupados[key] = (ocupados[key] ?? []).filter((h) => h !== agendado.hora);
+			liberarHorario(agendado, agendado.empresa_id);
 			agendado.estado = 'cancelado';
 			return json({ message: 'Turno cancelado correctamente' });
 		}
 		const turno = turnos.find((t) => t.id === id);
 		if (!turno) return errorJson(404, 'Turno no encontrado');
-		// 1.5 Liberación reactiva: quitar el slot del diccionario de ocupados.
-		const key = `${turno.empresa_id}_${turno.fecha}`;
-		ocupados[key] = (ocupados[key] ?? []).filter((h) => h !== turno.hora);
-		if (ocupados[key].length === 0) delete ocupados[key];
+		// 1.5 Liberación reactiva: el horario vuelve a estar libre para otros clientes.
+		liberarHorario(turno, turno.empresa_id);
 		turnos = turnos.filter((t) => t.id !== id);
 		return json({ message: 'Turno cancelado correctamente' });
 	}
@@ -1294,6 +1408,11 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		if (emailNorm && emailsRegistrados.has(emailNorm)) {
 			return errorJson(409, 'Ese correo ya está registrado');
 		}
+		if (!String(body.telefono ?? '').trim())
+			return errorJson(
+				400,
+				'El teléfono es obligatorio: lo usa el comercio para avisarte de tu turno'
+			);
 		// Igual que el backend: "comercio" crea una cuenta de dueño (rol admin) y el resto, cliente.
 		const rol = body.rol === 'comercio' || body.rol === 'admin' ? 'admin' : 'cliente';
 		const nuevo = {
@@ -1301,7 +1420,8 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 			nombre: body.nombre,
 			email: body.email,
 			rol,
-			email_verificado: false
+			email_verificado: false,
+			telefono: String(body.telefono).trim()
 		};
 		if (emailNorm) emailsRegistrados.add(emailNorm);
 		if (emailNorm) registradosMock.set(emailNorm, nuevo);
@@ -1358,6 +1478,8 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		return json({ message: 'Tu cuenta fue eliminada' });
 	}
 	if (method === 'PUT' && pathname === '/usuarios/yo') {
+		if (body.telefono !== undefined && !String(body.telefono).trim())
+			return errorJson(400, 'El teléfono es obligatorio');
 		if (body.email !== undefined) {
 			const emailNorm = String(body.email ?? '')
 				.trim()

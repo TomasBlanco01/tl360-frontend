@@ -692,15 +692,6 @@
 			.finally(() => (cargandoPubs = false));
 	}
 
-	function esUrlHttpValida(valor: string): boolean {
-		try {
-			const url = new URL(valor.trim());
-			return url.protocol === 'http:' || url.protocol === 'https:';
-		} catch {
-			return false;
-		}
-	}
-
 	async function crearPublicidad() {
 		errorNuevaPub = '';
 		const empresaId = Number(nuevaPub.empresa_id.trim());
@@ -716,8 +707,8 @@
 			errorNuevaPub = 'La descripción es obligatoria.';
 			return;
 		}
-		if (!esUrlHttpValida(nuevaPub.url_imagen)) {
-			errorNuevaPub = 'La imagen es obligatoria: pegá una URL válida http(s)://.';
+		if (!nuevaPub.url_imagen) {
+			errorNuevaPub = 'La imagen es obligatoria: subí una.';
 			return;
 		}
 		guardandoPub = true;
@@ -726,7 +717,7 @@
 				empresa_id: empresaId,
 				titulo: nuevaPub.titulo.trim(),
 				descripcion: nuevaPub.descripcion.trim(),
-				url_imagen: nuevaPub.url_imagen.trim()
+				url_imagen: nuevaPub.url_imagen
 			});
 			toast.exito(
 				creada?.estado === 'pendiente'
@@ -837,17 +828,13 @@
 			errorNuevaDifusion = 'La descripción debe tener al menos 10 caracteres.';
 			return;
 		}
-		if (nuevaDifusion.url_imagen.trim() && !esUrlHttpValida(nuevaDifusion.url_imagen)) {
-			errorNuevaDifusion = 'La imagen debe ser una URL válida http(s)://.';
-			return;
-		}
 		guardandoDifusion = true;
 		try {
 			await api.post<Difusion>('/difusiones', {
 				tipo: nuevaDifusion.tipo,
 				titulo: nuevaDifusion.titulo.trim(),
 				descripcion: nuevaDifusion.descripcion.trim(),
-				url_imagen: nuevaDifusion.url_imagen.trim() || null
+				url_imagen: nuevaDifusion.url_imagen || null
 			});
 			toast.exito('Difusión publicada.');
 			nuevaDifusion = { tipo: 'colecta', titulo: '', descripcion: '', url_imagen: '' };
@@ -1563,15 +1550,9 @@
 						required
 						bind:value={nuevaPub.descripcion}
 					/>
-					<FormField
-						label="URL de imagen"
-						id="np-imagen"
-						required
-						placeholder="https://..."
-						bind:value={nuevaPub.url_imagen}
-					/>
 					<SubirImagen
-						etiqueta="o subí una imagen"
+						etiqueta="Subir imagen *"
+						vista={nuevaPub.url_imagen}
 						onsubida={(url) => (nuevaPub.url_imagen = url)}
 					/>
 				</div>
@@ -1708,9 +1689,9 @@
 						</div>
 						<FormField label="Título" required bind:value={nuevaDifusion.titulo} />
 						<FormField label="Descripción" required bind:value={nuevaDifusion.descripcion} />
-						<FormField label="URL de imagen (opcional)" bind:value={nuevaDifusion.url_imagen} />
 						<SubirImagen
-							etiqueta="o subí una imagen"
+							etiqueta="Subir imagen (opcional)"
+							vista={nuevaDifusion.url_imagen}
 							onsubida={(url) => (nuevaDifusion.url_imagen = url)}
 						/>
 						{#if errorNuevaDifusion}

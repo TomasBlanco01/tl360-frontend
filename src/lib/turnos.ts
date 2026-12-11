@@ -58,13 +58,14 @@ const aMin = (hora: string) => {
 };
 
 /**
- * Horarios de una franja "HH:MM-HH:MM": arrancan al inicio y avanzan de a `pasoMin`; el turno
- * (que dura `duracionMin`, la del servicio elegido) debe terminar antes del cierre.
+ * Horarios de una franja "HH:MM-HH:MM": arrancan al inicio y avanzan de a `duracionMin` (la del
+ * servicio elegido: un color de 90 min se ofrece 09:00, 10:30, 12:00); el turno debe terminar antes
+ * del cierre. Sin servicio, la duración es el paso del comercio. El backend valida la misma grilla.
  */
-export function generarSlots(rango: string, pasoMin = 30, duracionMin = pasoMin): string[] {
+export function generarSlots(rango: string, duracionMin = 30): string[] {
 	const [inicio, fin] = rango.split('-');
 	const slots: string[] = [];
-	for (let m = aMin(inicio); m + duracionMin <= aMin(fin); m += pasoMin) {
+	for (let m = aMin(inicio); m + duracionMin <= aMin(fin); m += duracionMin) {
 		slots.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
 	}
 	return slots;
@@ -87,7 +88,7 @@ export function slotsDelDia(
 
 	const rangos = horarios[dia] || [];
 	let todos: string[] = [];
-	rangos.forEach((r) => (todos = [...todos, ...generarSlots(r, pasoMin, duracionMin)]));
+	rangos.forEach((r) => (todos = [...todos, ...generarSlots(r, duracionMin)]));
 
 	const ahora = new Date();
 	const hoyISO = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')}`;
