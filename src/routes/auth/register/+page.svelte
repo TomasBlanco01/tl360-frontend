@@ -62,7 +62,7 @@
 			apiError =
 				err instanceof ApiError
 					? err.message
-					: 'Error al registrar el usuario. Verificá los datos.';
+					: 'No pudimos conectar con el servidor. Esperá unos segundos y volvé a intentar.';
 		} finally {
 			loading = false;
 		}
