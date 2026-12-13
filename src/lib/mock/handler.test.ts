@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Empresa } from '$lib/types';
+import { esFeriado } from '$lib/turnos';
 import { hoyISO, sumarDias } from '$lib/utils/fechas';
 
-/** Al menos `dias` días adelante, salteando domingos (los comercios de prueba no atienden). */
+/** Al menos `dias` días adelante, salteando feriados y domingos (los comercios de prueba no atienden). */
 function diaHabil(dias: number) {
 	let fecha = sumarDias(hoyISO(), dias);
-	while (new Date(fecha + 'T12:00:00').getDay() === 0) fecha = sumarDias(fecha, 1);
+	while (esFeriado(fecha) || new Date(fecha + 'T12:00:00').getDay() === 0)
+		fecha = sumarDias(fecha, 1);
 	return fecha;
 }
 
@@ -26,7 +28,8 @@ async function nuevo() {
 	return { llamar, data };
 }
 
-beforeEach(() => vi.useFakeTimers());
+// "Hoy" fijo: las reservas de las pruebas son de octubre de 2026.
+beforeEach(() => vi.useFakeTimers({ now: new Date(2026, 9, 5, 8) }));
 afterEach(() => vi.useRealTimers());
 
 describe('mock: rubros', () => {
@@ -159,6 +162,19 @@ describe('mock: comercios', () => {
 
 describe('mock: turnos', () => {
 	const reserva = { empresa_id: 1, fecha: '2026-10-13', hora: '10:00' };
+
+	it('un cliente tiene hasta 3 turnos próximos por comercio; cancelar libera lugar', async () => {
+		const { llamar } = await nuevo();
+		const ids: number[] = [];
+		for (const hora of ['10:00', '10:30', '11:00'])
+			ids.push((await llamar('POST', '/turnos/reservar', { ...reserva, hora })).data.id);
+		const cuarto = { ...reserva, hora: '11:30' };
+		const res = await llamar('POST', '/turnos/reservar', cuarto);
+		expect(res.status).toBe(400);
+		expect(res.data.error).toMatch(/Ya tenés 3 turnos próximos/);
+		await llamar('DELETE', `/turnos/cancelar/${ids[0]}`);
+		expect((await llamar('POST', '/turnos/reservar', cuarto)).status).toBe(201);
+	});
 
 	it('reservar deja el horario ocupado y lo suma a mis turnos', async () => {
 		const { llamar } = await nuevo();
@@ -590,6 +606,25 @@ describe('mock: publicidades con aprobación (RF-06)', () => {
 });
 
 describe('mock: resumen del comercio', () => {
+	it('marcar la asistencia de un turno anterior se refleja en el resumen', async () => {
+		const { llamar } = await nuevo();
+		const previos = (await llamar('GET', '/empresas/1/turnos?anteriores=true')).data;
+		expect(previos.map((t: { id: number }) => t.id)).toEqual([9000]);
+		const marcar = (id: number, estado: string) =>
+			llamar('PUT', `/turnos/${id}/estado`, { estado });
+		expect((await marcar(9000, 'completado')).status).toBe(200);
+		expect((await marcar(9000, 'cancelado')).status).toBe(400);
+		const fecha = diaHabil(2);
+		const futuro = await llamar('POST', '/turnos/reservar', {
+			empresa_id: 1,
+			fecha,
+			hora: '10:00'
+		});
+		expect((await marcar(futuro.data.id, 'completado')).status).toBe(400);
+		const r = await llamar('GET', '/empresas/1/resumen');
+		expect(r.data.turnos).toMatchObject({ completados: 1, no_asistio: 0 });
+	});
+
 	it('cuenta los turnos online y de mostrador del período', async () => {
 		const { llamar } = await nuevo();
 		const fecha = diaHabil(2);
@@ -684,7 +719,8 @@ describe('mock: turnos agendados por el comercio (RF-04)', () => {
 		const { llamar } = await nuevo();
 		// Lunes a viernes: el sábado el comercio no atiende a la tarde y el test dependería del día en que corre.
 		let fecha = diaHabil(5);
-		while ([0, 6].includes(new Date(fecha + 'T12:00:00').getDay())) fecha = sumarDias(fecha, 1);
+		while (esFeriado(fecha) || [0, 6].includes(new Date(fecha + 'T12:00:00').getDay()))
+			fecha = sumarDias(fecha, 1);
 		let domingo = fecha;
 		while (new Date(domingo + 'T12:00:00').getDay() !== 0) domingo = sumarDias(domingo, 1);
 		const agendar = (f: string, hora: string) =>

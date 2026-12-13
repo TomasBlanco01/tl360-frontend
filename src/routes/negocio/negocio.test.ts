@@ -3,7 +3,8 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { goto } from '$app/navigation';
 import { ApiError, api } from '$lib/api';
-import { hoyISO } from '$lib/utils/fechas';
+import { esFeriado, nombreDia } from '$lib/turnos';
+import { hoyISO, sumarDias } from '$lib/utils/fechas';
 import { auth } from '$lib/stores/auth.svelte';
 import { empresa } from '../../tests/helpers';
 import Negocio from './+page.svelte';
@@ -55,6 +56,7 @@ interface Backend {
 	comercio?: unknown;
 	horarios?: Record<string, string[]>;
 	turnos?: unknown;
+	anteriores?: unknown;
 	calificaciones?: unknown;
 	oferta?: unknown;
 }
@@ -63,6 +65,7 @@ function backend({
 	comercio = propia,
 	horarios = { Lunes: ['09:00-12:00'] },
 	turnos = [],
+	anteriores = [],
 	calificaciones = [],
 	oferta = { servicios: [], profesionales: [] }
 }: Backend = {}) {
@@ -75,6 +78,7 @@ function backend({
 			];
 		if (url === '/empresas/horarios/2700') return horarios;
 		if (url === '/empresas/2700/servicios') return oferta;
+		if (url === '/empresas/2700/turnos?anteriores=true') return anteriores;
 		if (url === '/empresas/2700/turnos') {
 			if (turnos instanceof Error) throw turnos;
 			return turnos;
@@ -433,14 +437,14 @@ describe('Turnos recibidos', () => {
 	const turnos = [
 		{
 			id: 1,
-			fecha: '2026-10-13',
+			fecha: '2099-10-13',
 			hora: '09:00:00',
 			estado: 'confirmado',
 			cliente_nombre: 'Martina Gómez'
 		},
 		{
 			id: 2,
-			fecha: '2026-10-13',
+			fecha: '2099-10-13',
 			hora: '10:30:00',
 			estado: 'confirmado',
 			cliente_nombre: 'Lucas Pérez'
@@ -475,6 +479,27 @@ describe('Turnos recibidos', () => {
 		expect(screen.getByText('Lucas Pérez')).toBeInTheDocument();
 	});
 
+	it('en Anteriores marca quién vino y se puede corregir', async () => {
+		backend({ turnos: [turnos[0]], anteriores: [{ ...turnos[1], fecha: '2026-01-05' }] });
+		render(Negocio);
+		await screen.findByText('Martina Gómez');
+		// Un turno que todavía no llegó se cancela, no se marca.
+		expect(screen.queryByRole('button', { name: 'Atendido' })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Anteriores' }));
+		expect(await screen.findByText('Lucas Pérez')).toBeInTheDocument();
+		expect(screen.queryByText('Martina Gómez')).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
+
+		const atendido = screen.getByRole('button', { name: 'Atendido' });
+		expect(atendido).toHaveAttribute('aria-pressed', 'false');
+		await userEvent.click(atendido);
+		expect(put).toHaveBeenCalledWith('/turnos/2/estado', { estado: 'completado' });
+		await vi.waitFor(() => expect(atendido).toHaveAttribute('aria-pressed', 'true'));
+		await userEvent.click(screen.getByRole('button', { name: 'No asistió' }));
+		expect(put).toHaveBeenCalledWith('/turnos/2/estado', { estado: 'no_asistio' });
+		await vi.waitFor(() => expect(atendido).toHaveAttribute('aria-pressed', 'false'));
+	});
+
 	it('si desactivó las reservas, igual puede gestionar los turnos ya recibidos', async () => {
 		backend({ comercio: { ...propia, turnos_habilitados: false }, turnos });
 		render(Negocio);
@@ -487,6 +512,25 @@ describe('Turnos recibidos', () => {
 		backend({ comercio: { ...propia, turnos_habilitados: false } });
 		render(Negocio);
 		expect(await screen.findByText('No ofrecés reserva de turnos')).toBeInTheDocument();
+	});
+
+	it('con más de un comercio deja elegir con cuál trabajar', async () => {
+		get.mockImplementation(async (url: string) =>
+			url.startsWith('/empresas?usuario_id=')
+				? [propia, { ...propia, id: 2701, nombre: 'Segundo Local' }]
+				: []
+		);
+		render(Negocio);
+		const selector = await screen.findByLabelText('Comercio');
+		expect(selector).toHaveValue('2700');
+		expect(within(selector).getByRole('option', { name: 'Segundo Local' })).toBeInTheDocument();
+	});
+
+	it('si falla la carga del comercio, no ofrece crear otro', async () => {
+		get.mockRejectedValue(new TypeError('Failed to fetch'));
+		render(Negocio);
+		expect(await screen.findByText('No pudimos cargar tu comercio')).toBeInTheDocument();
+		expect(screen.queryByText(/Creá tu comercio|Primero cargá tu ficha/)).not.toBeInTheDocument();
 	});
 
 	it('si falla la carga, muestra el motivo', async () => {
@@ -535,7 +579,8 @@ describe('Turnos recibidos', () => {
 		}
 
 		// Los horarios de prueba son solo los lunes de 09:00 a 12:00 (turnos de 30 min).
-		const LUNES = '2030-01-07';
+		let LUNES = sumarDias(hoyISO(), 7);
+		while (nombreDia(LUNES) !== 'Lunes' || esFeriado(LUNES)) LUNES = sumarDias(LUNES, 1);
 		async function elegirHorario(hora: string, fecha = LUNES) {
 			fireEvent.input(screen.getByLabelText(/^Fecha/), { target: { value: fecha } });
 			await screen.findByRole('option', { name: `${hora} hs` });
@@ -559,7 +604,9 @@ describe('Turnos recibidos', () => {
 			expect(opciones).toEqual(['09:00 hs', '09:30 hs', '10:30 hs', '11:00 hs', '11:30 hs']);
 			expect(get).toHaveBeenCalledWith(`/turnos/ocupados?empresa_id=2700&fecha=${LUNES}`);
 			// Un martes no atiende: no hay horarios para elegir.
-			fireEvent.input(screen.getByLabelText(/^Fecha/), { target: { value: '2030-01-08' } });
+			fireEvent.input(screen.getByLabelText(/^Fecha/), {
+				target: { value: sumarDias(LUNES, 1) }
+			});
 			expect(await screen.findByText(/Ese día no atendés/)).toBeInTheDocument();
 			expect(screen.getByLabelText(/^Hora/)).toBeDisabled();
 		});
@@ -888,8 +935,8 @@ describe('validaciones de ficha (redes y filas vacías)', () => {
 
 describe('filtro de turnos por día', () => {
 	const agenda = [
-		{ id: 1, fecha: '2026-10-13', hora: '09:00:00', estado: 'confirmado', cliente_nombre: 'Ana' },
-		{ id: 2, fecha: '2026-10-14', hora: '10:00:00', estado: 'confirmado', cliente_nombre: 'Beto' }
+		{ id: 1, fecha: '2099-10-13', hora: '09:00:00', estado: 'confirmado', cliente_nombre: 'Ana' },
+		{ id: 2, fecha: '2099-10-14', hora: '10:00:00', estado: 'confirmado', cliente_nombre: 'Beto' }
 	];
 
 	it('muestra todos sin filtro y filtra por fecha exacta', async () => {
@@ -899,7 +946,7 @@ describe('filtro de turnos por día', () => {
 		expect(screen.getByText('Beto')).toBeInTheDocument();
 		const filtro = screen.getByLabelText('Filtrar por día');
 		expect(filtro).toHaveAttribute('type', 'date');
-		fireEvent.input(filtro, { target: { value: '2026-10-14' } });
+		fireEvent.input(filtro, { target: { value: '2099-10-14' } });
 		await vi.waitFor(() => expect(screen.queryByText('Ana')).not.toBeInTheDocument());
 		expect(screen.getByText('Beto')).toBeInTheDocument();
 		fireEvent.input(filtro, { target: { value: '' } });
@@ -912,7 +959,7 @@ describe('filtro de turnos por día', () => {
 		render(Negocio);
 		await screen.findByText('Ana');
 		fireEvent.input(screen.getByLabelText('Filtrar por día'), {
-			target: { value: '2026-10-20' }
+			target: { value: '2099-10-20' }
 		});
 		expect(await screen.findByText('No hay turnos con esos filtros')).toBeInTheDocument();
 	});

@@ -40,7 +40,9 @@
 		} catch (err) {
 			console.error(err);
 			apiError =
-				err instanceof ApiError ? err.message : 'Credenciales inválidas o error en el servidor';
+				err instanceof ApiError
+					? err.message
+					: 'No pudimos conectar con el servidor. Esperá unos segundos y volvé a intentar.';
 		} finally {
 			loading = false;
 		}

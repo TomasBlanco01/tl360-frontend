@@ -114,10 +114,15 @@ export const passwordSegura =
 		return esPasswordSegura(v) ? null : message;
 	};
 
-export const numericPositive =
-	(message = 'Debe ser un número mayor a 0'): Validator =>
-	(value) =>
-		value.trim() === '' || (Number(value) > 0 && !Number.isNaN(Number(value))) ? null : message;
+/** Minutos enteros de un turno o un servicio, con los mismos topes que el backend. */
+export const minutos =
+	(min = 1, max = 480): Validator =>
+	(value) => {
+		const n = Number(value);
+		return value.trim() === '' || (Number.isInteger(n) && n >= min && n <= max)
+			? null
+			: `Debe ser un número entero de minutos, entre ${min} y ${max}`;
+	};
 
 /** Corre una lista de validadores sobre un valor; devuelve el primer error o null. */
 export function validate(value: string, validators: Validator[]): string | null {
@@ -160,11 +165,6 @@ export function formatearFechaAR(fechaISO: string): string {
 		day: 'numeric',
 		timeZone: 'America/Argentina/Buenos_Aires'
 	});
-}
-
-/** "2026-10-13" + "14:30" ya pasó respecto a hoy (comparación por calendario local). */
-export function esTurnoPasado(fechaISO: string, hoyISO: string): boolean {
-	return fechaISO.slice(0, 10) < hoyISO.slice(0, 10);
 }
 
 const EXTENSIONES_CONSTANCIA = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];

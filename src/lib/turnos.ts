@@ -1,16 +1,61 @@
 import type { Ocupado } from './types';
+import { fechaLocal, hoyISO, sumarDias } from './utils/fechas';
 
-export const FERIADOS = [
-	'2025-01-01',
-	'2025-02-12',
-	'2025-03-24',
-	'2025-04-18',
-	'2025-05-01',
-	'2025-05-25',
-	'2025-06-20',
-	'2025-07-09',
-	'2025-12-25'
+const FERIADOS_FIJOS = [
+	'01-01',
+	'03-24',
+	'04-02',
+	'05-01',
+	'05-25',
+	'06-20',
+	'07-09',
+	'12-08',
+	'12-25'
 ];
+const FERIADOS_TRASLADABLES = ['06-17', '08-17', '10-12', '11-20'];
+/** Días que se corre un trasladable según el día de la semana en que cae (domingo a sábado). */
+const CORRIMIENTO = [0, 0, -1, -2, 4, 3, 0];
+
+/** Domingo de Pascua (algoritmo gregoriano anónimo): Carnaval y Viernes Santo dependen de él. */
+function pascua(anio: number): string {
+	const a = anio % 19;
+	const b = Math.floor(anio / 100);
+	const c = anio % 100;
+	const h = (19 * a + b - Math.floor(b / 4) - Math.floor((8 * b + 13) / 25) + 15) % 30;
+	const i = Math.floor((a + 11 * h) / 319);
+	const j = (2 * (b % 4) + 2 * Math.floor(c / 4) - (c % 4) - h + i + 32) % 7;
+	const mes = Math.floor((h - i + j + 90) / 25);
+	return hoyISO(new Date(anio, mes - 1, (h - i + j + mes + 19) % 32));
+}
+
+/**
+ * Feriado nacional (Ley 27.399): los fijos, Carnaval, Viernes Santo y los trasladables, que si caen
+ * martes o miércoles pasan al lunes anterior y si caen jueves o viernes, al siguiente. El backend
+ * valida la misma regla.
+ * shortcut: no incluye puentes turísticos ni feriados por decreto; si hacen falta, tabla de feriados.
+ */
+export function esFeriado(fechaISO: string): boolean {
+	const anio = fechaISO.slice(0, 4);
+	if (FERIADOS_FIJOS.includes(fechaISO.slice(5))) return true;
+	const domingo = pascua(Number(anio));
+	if ([-48, -47, -2].some((n) => sumarDias(domingo, n) === fechaISO)) return true;
+	return FERIADOS_TRASLADABLES.some((diaMes) => {
+		const original = `${anio}-${diaMes}`;
+		return sumarDias(original, CORRIMIENTO[fechaLocal(original).getDay()]) === fechaISO;
+	});
+}
+
+/** Hasta cuántos días antes se puede reservar (el backend valida el mismo). */
+const MAX_DIAS_ANTICIPACION = 365;
+export const fechaMaxima = () => sumarDias(hoyISO(), MAX_DIAS_ANTICIPACION);
+
+/** Por qué no se toman turnos en esa fecha, sea cual sea el horario del comercio; null = se puede. */
+export function motivoSinTurnos(fechaISO: string): string | null {
+	if (fechaISO < hoyISO()) return 'Esa fecha ya pasó.';
+	if (fechaISO > fechaMaxima()) return 'Solo se puede reservar hasta un año antes.';
+	if (esFeriado(fechaISO)) return 'Ese día es feriado: no se toman turnos.';
+	return null;
+}
 
 const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -81,18 +126,15 @@ export function slotsDelDia(
 	pasoMin = 30,
 	duracionMin = pasoMin
 ): string[] {
-	if (!fechaISO) return [];
+	if (!fechaISO || motivoSinTurnos(fechaISO)) return [];
 
 	const dia = nombreDia(fechaISO);
-	if (FERIADOS.includes(fechaISO)) return [];
 
 	const rangos = horarios[dia] || [];
 	let todos: string[] = [];
 	rangos.forEach((r) => (todos = [...todos, ...generarSlots(r, duracionMin)]));
 
-	const ahora = new Date();
-	const hoyISO = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')}`;
-	if (fechaISO === hoyISO) {
+	if (fechaISO === hoyISO()) {
 		const horaActual = new Date().toTimeString().slice(0, 5);
 		todos = todos.filter((hora) => hora > horaActual);
 	}
@@ -124,12 +166,15 @@ export function horaLibre(
 	);
 }
 
-/** Determina si un comercio está abierto ahora mismo, según sus horarios semanales. */
+/** Determina si un comercio está abierto ahora mismo, según sus horarios semanales. Usa la hora
+ *  argentina: la ficha también se arma en el servidor, que trabaja en UTC. */
 export function estaAbiertoAhora(horarios: Record<string, string[]>): boolean {
-	const ahora = new Date();
-	const hoyISO = ahora.toISOString().split('T')[0];
-	const dia = nombreDia(hoyISO);
-	const horaActual = ahora.toTimeString().slice(0, 5);
+	// El formato sueco es "2026-10-13 21:05:00".
+	const [fecha, hora] = new Date()
+		.toLocaleString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' })
+		.split(' ');
+	const dia = nombreDia(fecha);
+	const horaActual = hora.slice(0, 5);
 
 	const rangos = horarios[dia] || [];
 	return rangos.some((r) => {

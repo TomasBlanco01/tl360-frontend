@@ -6,6 +6,7 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { favoritos } from '$lib/stores/favoritos.svelte';
 	import { estaAbiertoAhora, agruparHorarios } from '$lib/turnos';
+	import { yaPaso } from '$lib/utils/fechas';
 	import { enlaceLlamada, enlaceWhatsApp, formatearTelefono } from '$lib/contacto';
 	import { urlReservar } from '$lib/slug';
 	import { metaFicha } from '$lib/og';
@@ -111,10 +112,6 @@
 			tick().then(() => seccion.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 	}
 
-	function yaPasoSuHorario(fecha: string, hora: string): boolean {
-		return new Date(`${fecha}T${hora}`).getTime() < Date.now();
-	}
-
 	$effect(() => {
 		if (!auth.user || !empresa || esDueno) {
 			turnosCalificables = [];
@@ -130,7 +127,7 @@
 						t.empresa_id === empresaId &&
 						!t.calificado &&
 						(t.estado === 'confirmado' || t.estado === 'completado') &&
-						yaPasoSuHorario(t.fecha, t.hora)
+						yaPaso(t.fecha, t.hora)
 				);
 				turnoCalificar = turnosCalificables[0]?.id ?? null;
 			})

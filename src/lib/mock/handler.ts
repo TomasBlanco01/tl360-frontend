@@ -21,6 +21,7 @@ import { coincideBusqueda, normalizar, relevanciaBusqueda } from '$lib/busqueda'
 import { aEtiquetaCanoncia, normalizarEtiqueta } from '$lib/etiquetas';
 import { distanciaKm } from '$lib/geo';
 import { estaAbiertoAhora, horaLibre, nombreDia, slotsDelDia } from '$lib/turnos';
+import { yaPaso } from '$lib/utils/fechas';
 
 /**
  * Backend en memoria para PUBLIC_MOCK_MODE=true. No persiste entre recargas de página
@@ -455,7 +456,7 @@ function turnosDemo(): TurnoRecibido[] {
 	return [
 		{
 			id: 9001,
-			fecha: '2026-10-20',
+			fecha: fechaHaceDias(-2),
 			hora: '10:00',
 			estado: 'confirmado',
 			cliente_nombre: 'Martina Gómez',
@@ -466,7 +467,7 @@ function turnosDemo(): TurnoRecibido[] {
 		},
 		{
 			id: 9002,
-			fecha: '2026-10-20',
+			fecha: fechaHaceDias(-2),
 			hora: '10:00',
 			estado: 'confirmado',
 			cliente_nombre: 'Juan Pérez',
@@ -476,7 +477,7 @@ function turnosDemo(): TurnoRecibido[] {
 		},
 		{
 			id: 9003,
-			fecha: '2026-10-21',
+			fecha: fechaHaceDias(-3),
 			hora: '16:00',
 			estado: 'pendiente',
 			cliente_nombre: 'Carla Ruiz',
@@ -852,8 +853,25 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		const lista = [...reales, ...agendados].sort((a, b) =>
 			`${a.fecha} ${a.hora}`.localeCompare(`${b.fecha} ${b.hora}`)
 		);
+		const hoy = fechaHaceDias(0);
+		if (params.get('anteriores') === 'true')
+			return json(lista.filter((t) => t.fecha < hoy).reverse());
 		// Sin turnos propios, se muestran unos de ejemplo para que la solapa no quede vacía.
-		return json(lista.length > 0 ? lista : turnosDemo());
+		return json(lista.length > 0 ? lista.filter((t) => t.fecha >= hoy) : turnosDemo());
+	}
+	if (method === 'PUT' && (m = pathname.match(/^\/turnos\/(\d+)\/estado$/))) {
+		const id = Number(m[1]);
+		const turno = turnosAgendados.find((t) => t.id === id) ?? turnos.find((t) => t.id === id);
+		if (!turno) return errorJson(404, 'Turno no encontrado');
+		if (!['completado', 'no_asistio'].includes(body.estado))
+			return errorJson(400, "El estado debe ser 'completado' o 'no_asistio'");
+		if (turno.estado === 'cancelado') return errorJson(400, 'Ese turno está cancelado');
+		if (!yaPaso(turno.fecha, turno.hora))
+			return errorJson(400, 'Vas a poder marcarlo cuando llegue el horario del turno');
+		if (resenasTurno.has(id) && body.estado === 'no_asistio')
+			return errorJson(409, 'El cliente ya calificó este turno: no se puede marcar como ausente');
+		turno.estado = body.estado;
+		return json({ id, estado: turno.estado });
 	}
 	if (method === 'POST' && (m = pathname.match(/^\/empresas\/([^/]+)\/turnos$/))) {
 		const e = buscarEmpresa(m[1]);
@@ -1332,6 +1350,15 @@ export async function mockFetch(path: string, options: RequestInit = {}): Promis
 		const empresa = empresas.find((e) => e.id === Number(empresa_id));
 		if (!empresa) return errorJson(404, 'Empresa no encontrada');
 		// 1.5 Concurrencia: el mismo horario del mismo profesional da 409.
+		// El mismo tope que el backend, para que un cliente no acapare la agenda de un comercio.
+		const proximos = turnos.filter(
+			(t) => t.empresa_id === empresa.id && t.estado === 'confirmado' && !yaPaso(t.fecha, t.hora)
+		);
+		if (proximos.length >= 3)
+			return errorJson(
+				400,
+				'Ya tenés 3 turnos próximos en este comercio. Para sacar otro, cancelá uno o pedíselo al comercio'
+			);
 		const lugar = tomarHorario(empresa, fecha, hora, body.servicio_id, body.profesional_id);
 		if ('error' in lugar) return lugar.error;
 		const turno: TurnoInterno = {

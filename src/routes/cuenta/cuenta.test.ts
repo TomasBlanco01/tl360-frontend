@@ -108,6 +108,24 @@ describe('Mi cuenta', () => {
 		expect(screen.getAllByRole('button', { name: 'Cancelar Turno' })).toHaveLength(2);
 	});
 
+	it('el turno de hoy que ya empezó pasa al historial y se puede calificar', async () => {
+		get.mockResolvedValue([
+			{ ...turnos[0], fecha: iso(0), hora: '00:00:00', estado: 'completado' }
+		]);
+		render(Cuenta);
+		expect(await screen.findByRole('button', { name: 'Turnos pasados (1)' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Próximos turnos (0)' })).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Cancelar Turno' })).not.toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Calificar' })).toBeInTheDocument();
+	});
+
+	it('si no se pueden cargar los turnos, lo dice (y no que no hay)', async () => {
+		get.mockRejectedValue(new TypeError('Failed to fetch'));
+		render(Cuenta);
+		expect(await screen.findByText('No pudimos cargar tus turnos')).toBeInTheDocument();
+		expect(screen.queryByText('No tenés turnos reservados')).not.toBeInTheDocument();
+	});
+
 	it('sin turnos ofrece explorar comercios', async () => {
 		backend([]);
 		render(Cuenta);

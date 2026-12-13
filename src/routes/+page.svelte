@@ -74,10 +74,13 @@
 	const precarga = untrack(() => data);
 	let categorias = $state<Rubro[]>(precarga?.rubros ?? []);
 	let empresas = $state<Empresa[]>(precarga?.empresas ?? []);
+	let sinConexion = $state(false);
 	let query = $state('');
 	// Buscador interno de rubros: hay cientos, así que se filtran mientras se escribe.
 	let filtroRubro = $state('');
 
+	const AVISO_SIN_CONEXION =
+		'No pudimos conectar con el servidor. Revisá tu conexión y volvé a cargar la página.';
 	const MAX_VISIBLES = 14;
 	let abiertos = $state(new Set<string>());
 
@@ -125,13 +128,19 @@
 			api
 				.get<Rubro[]>('/rubros')
 				.then((res) => (categorias = res))
-				.catch((err) => console.error('Error al obtener categorías:', err));
+				.catch((err) => {
+					console.error('Error al obtener categorías:', err);
+					sinConexion = true;
+				});
 
 		if (precarga?.empresas) return;
 		api
 			.get<Empresa[]>('/empresas?limit=6')
 			.then((res) => (empresas = res))
-			.catch((err) => console.error('Error al obtener empresas:', err));
+			.catch((err) => {
+				console.error('Error al obtener empresas:', err);
+				sinConexion = true;
+			});
 	});
 
 	function handleSearch(e: SubmitEvent) {
@@ -199,7 +208,9 @@
 		/>
 	</div>
 	{#if categorias.length === 0}
-		<p class="text-sm text-gray-400 dark:text-gray-500">Cargando categorías...</p>
+		<p class="text-sm text-gray-400 dark:text-gray-500">
+			{sinConexion ? AVISO_SIN_CONEXION : 'Cargando categorías...'}
+		</p>
 	{:else if grupos.length === 0}
 		<p class="text-sm text-gray-500 dark:text-gray-400">
 			No encontramos rubros que coincidan con “{filtroRubro}”.
@@ -273,7 +284,9 @@
 	</div>
 
 	{#if empresas.length === 0}
-		<p class="text-sm text-gray-400 dark:text-gray-500">Cargando comercios...</p>
+		<p class="text-sm text-gray-400 dark:text-gray-500">
+			{sinConexion ? AVISO_SIN_CONEXION : 'Cargando comercios...'}
+		</p>
 	{:else}
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 			{#each empresas.slice(0, 6) as empresa (empresa.id)}

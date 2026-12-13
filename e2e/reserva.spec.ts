@@ -1,15 +1,18 @@
 import { expect, type Page, test } from '@playwright/test';
+import { esFeriado } from '../src/lib/turnos';
+import { hoyISO } from '../src/lib/utils/fechas';
 
 /**
  * P1-4 Reservar → cancelar → slot liberado (modo mock, empresa 1 con turnos).
  * El estado en memoria vive en la pestaña: todo el flujo va en un solo test.
  */
 
-// Próximo lunes no-pasado en formato yyyy-mm-dd (la peluquería atiende Lun-Sáb).
+// Próximo lunes hábil en formato yyyy-mm-dd (la peluquería atiende Lun-Sáb).
 function proximoLunes(): string {
 	const d = new Date();
 	d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7) + 7);
-	return d.toISOString().slice(0, 10);
+	while (esFeriado(hoyISO(d))) d.setDate(d.getDate() + 7);
+	return hoyISO(d);
 }
 
 async function loginCliente(page: Page) {

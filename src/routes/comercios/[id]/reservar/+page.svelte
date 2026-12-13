@@ -3,7 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { api, ApiError } from '$lib/api';
 	import type { Empresa, HorariosPorDia, Ocupado, Oferta } from '$lib/types';
-	import { horaLibre, slotsDelDia } from '$lib/turnos';
+	import { fechaMaxima, horaLibre, motivoSinTurnos, slotsDelDia } from '$lib/turnos';
+	import { hoyISO } from '$lib/utils/fechas';
 	import { urlEmpresa } from '$lib/slug';
 	import { exigirAcceso } from '$lib/auth/guard';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -18,6 +19,7 @@
 	const slugOId = $derived(page.params.id);
 
 	let empresa = $state<Empresa | null>(null);
+	let errorCarga = $state('');
 	let horarios = $state<HorariosPorDia>({});
 	let ocupados = $state<Ocupado[]>([]);
 	let oferta = $state<Oferta>({ servicios: [], profesionales: [] });
@@ -41,31 +43,45 @@
 
 	$effect(() => {
 		const param = slugOId;
-		api.get<Empresa>(`/empresas/${param}`).then((e) => {
-			if (e.turnos_habilitados === false) {
-				goto(urlEmpresa(e), { replaceState: true });
-				return;
-			}
-			empresa = e;
-			api
-				.get<HorariosPorDia>(`/empresas/horarios/${e.id}`)
-				.then((h) => (horarios = h))
-				.catch((err) => console.error(err));
-			api
-				.get<Oferta>(`/empresas/${e.id}/servicios`)
-				.then(
-					(o) => (oferta = { servicios: o?.servicios ?? [], profesionales: o?.profesionales ?? [] })
-				)
-				.catch(() => {});
-		});
+		errorCarga = '';
+		api
+			.get<Empresa>(`/empresas/${param}`)
+			.then((e) => {
+				if (e.turnos_habilitados === false) {
+					goto(urlEmpresa(e), { replaceState: true });
+					return;
+				}
+				empresa = e;
+				api
+					.get<HorariosPorDia>(`/empresas/horarios/${e.id}`)
+					.then((h) => (horarios = h))
+					.catch((err) => console.error(err));
+				api
+					.get<Oferta>(`/empresas/${e.id}/servicios`)
+					.then(
+						(o) =>
+							(oferta = { servicios: o?.servicios ?? [], profesionales: o?.profesionales ?? [] })
+					)
+					.catch(() => {});
+			})
+			.catch((err) => {
+				console.error(err);
+				errorCarga =
+					err instanceof ApiError && err.status === 404
+						? 'No encontramos ese comercio.'
+						: 'No pudimos cargar el comercio. Revisá tu conexión y volvé a intentar.';
+			});
 	});
 
 	async function cargarOcupados() {
 		if (!fecha || !empresa) return;
+		const pedida = fecha;
 		try {
 			const res = await api.get<Partial<Ocupado>[]>(
-				`/turnos/ocupados?empresa_id=${empresa.id}&fecha=${fecha}`
+				`/turnos/ocupados?empresa_id=${empresa.id}&fecha=${pedida}`
 			);
+			// Si mientras tanto eligió otro día, esta respuesta ya no corresponde.
+			if (pedida !== fecha) return;
 			ocupados = res.map((t) => ({
 				hora: t.hora!,
 				duracion_min: t.duracion_min ?? pasoMin,
@@ -155,7 +171,11 @@
 		<p class="mb-6 text-gray-500 dark:text-gray-400">{empresa.nombre}</p>
 	{/if}
 
-	{#if paso === 'exito'}
+	{#if errorCarga}
+		<EmptyState title="No se puede reservar" description={errorCarga}>
+			<Button href="/comercios">Ver directorio</Button>
+		</EmptyState>
+	{:else if paso === 'exito'}
 		<EmptyState
 			title="¡Turno reservado!"
 			description="Te esperamos en la fecha y horario elegidos."
@@ -241,7 +261,8 @@
 				<input
 					type="date"
 					bind:value={fecha}
-					min={new Date().toISOString().split('T')[0]}
+					min={hoyISO()}
+					max={fechaMaxima()}
 					onchange={() => (horaSeleccionada = null)}
 					class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
 				/>
@@ -254,7 +275,7 @@
 			{:else if fecha}
 				{#if slots.length === 0}
 					<p class="text-center text-sm text-danger-600">
-						No hay turnos disponibles para este día.
+						{motivoSinTurnos(fecha) ?? 'No hay turnos disponibles para este día.'}
 					</p>
 				{:else}
 					<div class="grid grid-cols-3 gap-2 sm:grid-cols-4">

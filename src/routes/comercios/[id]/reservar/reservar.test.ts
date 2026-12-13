@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { page } from '$app/state';
@@ -16,8 +16,12 @@ vi.mock('$lib/api', async (original) => {
 const get = api.get as ReturnType<typeof vi.fn>;
 const post = api.post as ReturnType<typeof vi.fn>;
 
-const MARTES = '2026-10-20'; // martes futuro (evita el filtro "hoy" de slotsDelDia)
+const MARTES = '2026-10-20';
 const DOMINGO = '2026-10-18';
+
+// "Hoy" fijo: esas fechas tienen que ser futuras.
+beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 5, 8) }));
+afterEach(() => void vi.useRealTimers());
 
 interface Config {
 	comercio?: Record<string, unknown>;

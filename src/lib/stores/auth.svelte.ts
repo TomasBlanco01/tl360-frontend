@@ -57,3 +57,11 @@ class AuthStore {
 }
 
 export const auth = new AuthStore();
+
+// Cerrar sesión (o entrar con otra cuenta) en una pestaña vale para todas: las demás se recargan y no
+// siguen mostrando los datos de la cuenta anterior.
+if (browser) {
+	window.addEventListener('storage', (e) => {
+		if (e.key === 'token' || e.key === null) location.reload();
+	});
+}

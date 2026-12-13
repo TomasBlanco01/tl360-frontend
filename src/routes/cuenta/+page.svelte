@@ -5,8 +5,8 @@
 	import { toast } from '$lib/components/toast.svelte';
 	import { exigirAcceso } from '$lib/auth/guard';
 	import { goto } from '$app/navigation';
-	import { esTurnoPasado, formatearFechaAR } from '$lib/validation';
-	import { hoyISO } from '$lib/utils/fechas';
+	import { formatearFechaAR } from '$lib/validation';
+	import { yaPaso } from '$lib/utils/fechas';
 	import type { Empresa, MiTurno } from '$lib/types';
 	import Tabs from '$lib/components/ui/Tabs.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -44,6 +44,7 @@
 	// 2.6 Historial: próximos vs pasados dentro de "Mis Turnos".
 	let subTab = $state<'proximos' | 'pasados'>('proximos');
 	let turnos = $state<MiTurno[]>([]);
+	let errorTurnos = $state('');
 	let empresasFavoritas = $state<Empresa[]>([]);
 
 	// 2.2 Confirmación sin `confirm()` nativo.
@@ -61,7 +62,10 @@
 		api
 			.get<MiTurno[]>('/turnos/mis-turnos')
 			.then((res) => (turnos = res))
-			.catch((err) => console.error('Error cargando mis turnos:', err));
+			.catch((err) => {
+				console.error('Error cargando mis turnos:', err);
+				errorTurnos = 'Revisá tu conexión y volvé a cargar la página.';
+			});
 	});
 
 	$effect(() => {
@@ -97,8 +101,8 @@
 		}
 	}
 
-	const hoy = hoyISO();
-	const esProximo = (t: MiTurno) => !esTurnoPasado(t.fecha, hoy);
+	// Por horario y no solo por día: el turno de esta mañana ya se puede calificar a la tarde.
+	const esProximo = (t: MiTurno) => !yaPaso(t.fecha, t.hora);
 	const turnosProximos = $derived(
 		turnos.filter(esProximo).sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
 	);
@@ -135,7 +139,7 @@
 				return { texto: 'Completado', tone: 'success' };
 			case 'cancelado':
 				return { texto: 'Cancelado', tone: 'danger' };
-			case 'no_show':
+			case 'no_asistio':
 				return { texto: 'No asistió', tone: 'neutral' };
 			default:
 				return { texto: 'Confirmado', tone: 'brand' };
@@ -192,7 +196,9 @@
 			{#if errorCancelar}
 				<p class="mb-4 text-sm text-danger-600" role="alert">{errorCancelar}</p>
 			{/if}
-			{#if visibles.length === 0}
+			{#if errorTurnos}
+				<EmptyState title="No pudimos cargar tus turnos" description={errorTurnos} />
+			{:else if visibles.length === 0}
 				<EmptyState
 					title={subTab === 'proximos' ? 'No tenés turnos reservados' : 'Sin historial todavía'}
 					description={subTab === 'proximos'

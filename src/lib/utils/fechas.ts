@@ -16,6 +16,11 @@ export function fechaLocal(iso: string): Date {
 	return new Date(a, m - 1, d);
 }
 
+/** Si ya llegó el horario de un turno ("2026-10-13", "10:00" o "10:00:00"). */
+export function yaPaso(fecha: string, hora: string): boolean {
+	return new Date(`${fecha}T${hora}`).getTime() <= Date.now();
+}
+
 export function sumarDias(iso: string, n: number): string {
 	const d = fechaLocal(iso);
 	d.setDate(d.getDate() + n);

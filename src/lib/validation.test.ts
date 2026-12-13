@@ -8,9 +8,8 @@ import {
 	esCuitValido,
 	esPasswordSegura,
 	esTelefonoValido,
-	esTurnoPasado,
 	formatearFechaAR,
-	numericPositive,
+	minutos,
 	passwordSegura,
 	required,
 	telefonoSoloDigitos,
@@ -127,10 +126,10 @@ describe('esPasswordSegura (mínimo 8 con mayúscula, minúscula y número)', ()
 	});
 });
 
-describe('numericPositive', () => {
-	it.each(['1', '30', '0.5'])('acepta %s', (v) => expect(numericPositive()(v)).toBeNull());
-	it.each(['0', '-5', 'abc'])('rechaza %s', (v) =>
-		expect(numericPositive()(v)).toBe('Debe ser un número mayor a 0')
+describe('minutos', () => {
+	it.each(['1', '30', '480', ''])('acepta %s', (v) => expect(minutos()(v)).toBeNull());
+	it.each(['0', '-5', 'abc', '30.5', '481'])('rechaza %s', (v) =>
+		expect(minutos()(v)).toBe('Debe ser un número entero de minutos, entre 1 y 480')
 	);
 });
 
@@ -144,10 +143,10 @@ describe('validate', () => {
 
 describe('valores numéricos (inputs type="number")', () => {
 	it('un número no rompe las validaciones', () => {
-		expect(() => validate(30 as unknown as string, [required(), numericPositive()])).not.toThrow();
-		expect(validate(30 as unknown as string, [required(), numericPositive()])).toBeNull();
-		expect(validate(0 as unknown as string, [numericPositive()])).toBe(
-			'Debe ser un número mayor a 0'
+		expect(() => validate(30 as unknown as string, [required(), minutos()])).not.toThrow();
+		expect(validate(30 as unknown as string, [required(), minutos()])).toBeNull();
+		expect(validate(0 as unknown as string, [minutos()])).toBe(
+			'Debe ser un número entero de minutos, entre 1 y 480'
 		);
 	});
 	it('un campo numérico vacío (null) cuenta como vacío', () => {
@@ -160,7 +159,7 @@ describe('valores numéricos (inputs type="number")', () => {
 		const errores = validateForm(
 			{ duracion: 45, rubro: null } as unknown as Record<string, string>,
 			{
-				duracion: [required(), numericPositive()],
+				duracion: [required(), minutos()],
 				rubro: [required()]
 			}
 		);
@@ -201,14 +200,6 @@ describe('formatearFechaAR (zona Argentina, sin hack UTC)', () => {
 
 	it('devuelve el input si no es fecha válida', () => {
 		expect(formatearFechaAR('no-fecha')).toBe('no-fecha');
-	});
-});
-
-describe('esTurnoPasado', () => {
-	it('ayer es pasado, hoy y mañana no', () => {
-		expect(esTurnoPasado('2026-10-12', '2026-10-13')).toBe(true);
-		expect(esTurnoPasado('2026-10-13', '2026-10-13')).toBe(false);
-		expect(esTurnoPasado('2026-10-14', '2026-10-13')).toBe(false);
 	});
 });
 

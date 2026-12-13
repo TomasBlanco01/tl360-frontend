@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	esFeriado,
 	estaAbiertoAhora,
-	FERIADOS,
 	generarSlots,
 	horaLibre,
+	motivoSinTurnos,
 	nombreDia,
 	slotsDelDia
 } from './turnos';
+
+// "Hoy" fijo (lunes 5/10/2026): no se ofrecen turnos de fechas pasadas.
+beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 5, 8) }));
+afterEach(() => void vi.useRealTimers());
 
 describe('nombreDia', () => {
 	it('devuelve el día de la semana en español', () => {
@@ -54,7 +59,7 @@ describe('slotsDelDia', () => {
 	};
 
 	it('junta todas las franjas del día', () => {
-		expect(slotsDelDia('2026-10-12', horarios)).toEqual(['09:00', '09:30', '16:00', '16:30']);
+		expect(slotsDelDia('2026-10-19', horarios)).toEqual(['09:00', '09:30', '16:00', '16:30']);
 	});
 	it('usa TODAS las franjas también los sábados', () => {
 		expect(slotsDelDia('2026-10-10', horarios)).toEqual(['09:00', '09:30', '15:00', '15:30']);
@@ -68,13 +73,28 @@ describe('slotsDelDia', () => {
 	it('sin fecha no ofrece nada', () => {
 		expect(slotsDelDia('', horarios)).toEqual([]);
 	});
+	it('ni fechas pasadas ni a más de un año, aunque se escriban a mano', () => {
+		expect(slotsDelDia('2026-09-28', horarios)).toEqual([]);
+		expect(motivoSinTurnos('2026-10-04')).toBe('Esa fecha ya pasó.');
+		expect(motivoSinTurnos('2026-10-05')).toBeNull();
+		expect(motivoSinTurnos('2027-10-05')).toBeNull();
+		expect(motivoSinTurnos('2027-10-06')).toBe('Solo se puede reservar hasta un año antes.');
+	});
 	it('los feriados no ofrecen turnos', () => {
-		const feriado = FERIADOS[0];
-		const dia = nombreDia(feriado);
-		expect(slotsDelDia(feriado, { [dia]: ['09:00-12:00'] })).toEqual([]);
+		expect(slotsDelDia('2026-12-25', { Viernes: ['09:00-12:00'] })).toEqual([]);
+	});
+	it('reconoce los feriados fijos, los de Pascua y los trasladados, de cualquier año', () => {
+		// Carnaval 16 y 17/2, Viernes Santo 3/4; Güemes 2026 cae miércoles y Soberanía, viernes.
+		for (const f of ['2027-01-01', '2026-02-16', '2026-02-17', '2026-04-03', '2026-06-15'])
+			expect(esFeriado(f), f).toBe(true);
+		for (const f of ['2026-10-12', '2026-11-23', '2025-11-24', '2025-06-16'])
+			expect(esFeriado(f), f).toBe(true);
+		// El día original de un feriado trasladado es hábil.
+		for (const f of ['2026-06-17', '2026-11-20', '2026-12-24', '2026-10-19'])
+			expect(esFeriado(f), f).toBe(false);
 	});
 	it('usa la duración del turno como paso', () => {
-		expect(slotsDelDia('2026-10-12', { Lunes: ['09:00-10:00'] }, 15)).toHaveLength(4);
+		expect(slotsDelDia('2026-10-19', { Lunes: ['09:00-10:00'] }, 15)).toHaveLength(4);
 	});
 
 	describe('el día de hoy', () => {
@@ -86,13 +106,9 @@ describe('slotsDelDia', () => {
 		});
 
 		it('solo ofrece los horarios que todavía no pasaron', () => {
-			// lunes 2026-10-12, 09:45 hora local
-			vi.setSystemTime(new Date(2026, 9, 12, 9, 45));
-			const hoy = new Date().toISOString().split('T')[0];
-			const dia = nombreDia(hoy);
-			const slots = slotsDelDia(hoy, { [dia]: ['09:00-11:00'] });
-			expect(slots.every((h) => h > '09:45')).toBe(true);
-			expect(slots).not.toContain('09:00');
+			// lunes 2026-10-19, 09:45 hora local
+			vi.setSystemTime(new Date(2026, 9, 19, 9, 45));
+			expect(slotsDelDia('2026-10-19', { Lunes: ['09:00-11:00'] })).toEqual(['10:00', '10:30']);
 		});
 	});
 });
@@ -102,9 +118,18 @@ describe('estaAbiertoAhora', () => {
 
 	const abrir = (h: number, m: number) => {
 		vi.useFakeTimers();
-		vi.setSystemTime(new Date(2026, 9, 12, h, m)); // lunes
+		// lunes, en hora argentina
+		vi.setSystemTime(
+			new Date(`2026-10-19T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00-03:00`)
+		);
 	};
-	const dia = () => nombreDia(new Date().toISOString().split('T')[0]);
+	const dia = () => 'Lunes';
+
+	it('después de las 21 sigue usando el horario de hoy (en UTC ya es mañana)', () => {
+		abrir(22, 0);
+		expect(estaAbiertoAhora({ Lunes: ['20:00-23:30'] })).toBe(true);
+		expect(estaAbiertoAhora({ Martes: ['20:00-23:30'] })).toBe(false);
+	});
 
 	it('está abierto dentro de una franja y cerrado fuera de ella', () => {
 		abrir(10, 0);
@@ -131,11 +156,11 @@ describe('servicios y profesionales', () => {
 	it('la grilla avanza según la duración del servicio y termina antes del cierre', () => {
 		// Color de 90 min: 09:00 y 10:30 (termina 12:00); un corte de 30 sigue de a media hora.
 		expect(generarSlots('09:00-12:00', 90)).toEqual(['09:00', '10:30']);
-		expect(slotsDelDia('2026-10-12', { Lunes: ['09:00-12:00'] }, 30, 90)).toEqual([
+		expect(slotsDelDia('2026-10-19', { Lunes: ['09:00-12:00'] }, 30, 90)).toEqual([
 			'09:00',
 			'10:30'
 		]);
-		expect(slotsDelDia('2026-10-12', { Lunes: ['09:00-10:00'] }, 30, 30)).toEqual([
+		expect(slotsDelDia('2026-10-19', { Lunes: ['09:00-10:00'] }, 30, 30)).toEqual([
 			'09:00',
 			'09:30'
 		]);

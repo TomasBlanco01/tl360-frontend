@@ -1,7 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { hoyISO, fechaLocal, sumarDias } from './fechas';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { hoyISO, fechaLocal, sumarDias, yaPaso } from './fechas';
 
 describe('fechas locales', () => {
+	afterEach(() => vi.useRealTimers());
+	it('un turno ya pasó desde que llega su horario', () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date(2026, 9, 13, 10, 0));
+		expect(yaPaso('2026-10-13', '10:00:00')).toBe(true);
+		expect(yaPaso('2026-10-13', '10:30')).toBe(false);
+		expect(yaPaso('2026-10-12', '18:00')).toBe(true);
+	});
 	it('a las 22:30 sigue siendo hoy (toISOString daría mañana en UTC-3)', () => {
 		expect(hoyISO(new Date(2026, 9, 13, 22, 30))).toBe('2026-10-13');
 	});

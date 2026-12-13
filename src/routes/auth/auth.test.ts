@@ -121,7 +121,9 @@ describe('página de login', () => {
 		await escribir(/Contraseña/, 'clave123');
 		await userEvent.click(screen.getByRole('button', { name: 'Iniciar Sesión' }));
 		expect(
-			await screen.findByText('Credenciales inválidas o error en el servidor')
+			await screen.findByText(
+				'No pudimos conectar con el servidor. Esperá unos segundos y volvé a intentar.'
+			)
 		).toBeInTheDocument();
 	});
 

@@ -21,11 +21,11 @@
 		TelefonoEmpresa,
 		TurnoRecibido
 	} from '$lib/types';
-	import { hoyISO } from '$lib/utils/fechas';
+	import { hoyISO, yaPaso } from '$lib/utils/fechas';
 	import {
 		validateForm,
 		required,
-		numericPositive,
+		minutos,
 		telefonoSoloDigitos,
 		caracteristicaTelefono,
 		constanciaCuit,
@@ -33,7 +33,7 @@
 		email as emailRule
 	} from '$lib/validation';
 	import { cacheHorarios } from '$lib/horarios-cache';
-	import { DIAS_ORDEN, horaLibre, slotsDelDia } from '$lib/turnos';
+	import { DIAS_ORDEN, fechaMaxima, horaLibre, motivoSinTurnos, slotsDelDia } from '$lib/turnos';
 	import { CATALOGO_ETIQUETAS, aEtiquetaCanoncia, normalizarEtiqueta } from '$lib/etiquetas';
 	import SelectorRubro from '$lib/components/SelectorRubro.svelte';
 	import SubirImagen from '$lib/components/SubirImagen.svelte';
@@ -69,7 +69,11 @@
 
 	// ---------- Mi Ficha ----------
 	let miEmpresa = $state<Empresa | null>(null);
+	// Una cuenta puede tener más de un comercio (la plataforma se los asigna): se elige con cuál trabajar.
+	let misComercios = $state<Empresa[]>([]);
 	let cargandoFicha = $state(true);
+	// Sin esto, una falla de red mostraría "Creá tu comercio" a quien ya tiene uno.
+	let errorFicha = $state('');
 	let form = $state({
 		nombre: '',
 		direccion: '',
@@ -119,7 +123,9 @@
 		api
 			.get<Empresa[]>(`/empresas?usuario_id=${auth.user!.id}`)
 			.then((lista) => {
-				const propia = lista.find((e) => e.usuario_id === auth.user!.id);
+				misComercios = lista.filter((e) => e.usuario_id === auth.user!.id);
+				const elegido = Number(page.url.searchParams.get('comercio'));
+				const propia = misComercios.find((e) => e.id === elegido) ?? misComercios[0];
 				miEmpresa = propia ?? null;
 				// Cuenta de comercio recién creada: todavía no hay turnos que mirar, el primer paso
 				// es cargar la ficha.
@@ -155,7 +161,10 @@
 					cargarHorarios(propia.id);
 				}
 			})
-			.catch((err) => console.error(err))
+			.catch((err) => {
+				console.error(err);
+				errorFicha = 'Revisá tu conexión y volvé a cargar la página.';
+			})
 			.finally(() => (cargandoFicha = false));
 	});
 
@@ -280,7 +289,7 @@
 				numeroPrincipal: [required(), telefonoSoloDigitos()],
 				categoriaId: [required()],
 				...(cuitValor.trim() ? { cuitValor: [cuit()] } : {}),
-				...(turnosHabilitados ? { duracion_turno_min: [required(), numericPositive()] } : {})
+				...(turnosHabilitados ? { duracion_turno_min: [required(), minutos()] } : {})
 			}
 		);
 		// Validar teléfonos secundarios uno por uno.
@@ -431,8 +440,8 @@
 		for (const [i, s] of oferta.servicios.entries()) {
 			const cual = s.nombre.trim() ? `"${s.nombre.trim()}"` : `el servicio ${i + 1}`;
 			if (!s.nombre.trim()) return `Falta el nombre del servicio ${i + 1}.`;
-			if (!(Number(s.duracion_min) >= 5 && Number(s.duracion_min) <= 480))
-				return `La duración de ${cual} debe estar entre 5 y 480 minutos.`;
+			if (!String(s.duracion_min ?? '').trim() || minutos(5)(String(s.duracion_min)))
+				return `La duración de ${cual} debe ser un número entero entre 5 y 480 minutos.`;
 		}
 		return '';
 	}
@@ -542,15 +551,22 @@
 	let errorTurnos = $state('');
 	let turnoACancelar: TurnoRecibido | null = $state(null);
 	let cancelandoTurno = $state(false);
+	// Los días anteriores se ven aparte, para marcar quién vino.
+	let verAnteriores = $state(false);
 
 	function recargarTurnos() {
 		if (!miEmpresa) return;
 		turnosRecibidos = null;
 		errorTurnos = '';
+		const anteriores = verAnteriores;
 		api
-			.get<TurnoRecibido[]>(`/empresas/${miEmpresa.id}/turnos`)
-			.then((res) => (turnosRecibidos = res))
+			.get<TurnoRecibido[]>(
+				`/empresas/${miEmpresa.id}/turnos${anteriores ? '?anteriores=true' : ''}`
+			)
+			// Si mientras tanto cambió de vista, esta respuesta ya no corresponde.
+			.then((res) => anteriores === verAnteriores && (turnosRecibidos = res))
 			.catch((err) => {
+				if (anteriores !== verAnteriores) return;
 				console.error(err);
 				errorTurnos = err instanceof ApiError ? err.message : 'No se pudieron cargar los turnos.';
 				turnosRecibidos = [];
@@ -561,6 +577,30 @@
 		if (tab !== 'turnos' || !miEmpresa || turnosRecibidos !== null) return;
 		recargarTurnos();
 	});
+
+	function cambiarVistaTurnos(anteriores: boolean) {
+		if (anteriores === verAnteriores) return;
+		verAnteriores = anteriores;
+		filtroDia = '';
+		filtroProfesional = '';
+		recargarTurnos();
+	}
+
+	async function marcarAsistencia(turno: TurnoRecibido, estado: 'completado' | 'no_asistio') {
+		try {
+			await api.put(`/turnos/${turno.id}/estado`, { estado });
+			turnosRecibidos = (turnosRecibidos ?? []).map((t) =>
+				t.id === turno.id ? { ...t, estado } : t
+			);
+			// El resumen cuenta los atendidos: se recalcula la próxima vez que se abra.
+			resumen = null;
+			toast.exito(
+				estado === 'completado' ? 'Turno marcado como atendido.' : 'Ausencia registrada.'
+			);
+		} catch (err) {
+			toast.error(err instanceof ApiError ? err.message : 'No se pudo marcar el turno.');
+		}
+	}
 
 	// RF-04: turno de mostrador. El comercio lo agenda para alguien sin cuenta (por teléfono o en
 	// el local); queda con origen 'mostrador' y comparte la grilla con las reservas online.
@@ -907,6 +947,22 @@
 		Tus turnos del día a día; la ficha y los horarios se configuran en sus solapas.
 	</p>
 
+	{#if misComercios.length > 1}
+		<label class="mb-4 block text-sm font-medium text-gray-700 dark:text-gray-200">
+			Comercio
+			<!-- Se recarga la página: así ninguna solapa queda con datos del otro comercio. -->
+			<select
+				value={miEmpresa?.id}
+				onchange={(e) => location.assign(`/negocio?comercio=${e.currentTarget.value}`)}
+				class="mt-1 block w-full max-w-sm rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 outline-none focus:ring-2 focus:ring-brand-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+			>
+				{#each misComercios as c (c.id)}
+					<option value={c.id}>{c.nombre}</option>
+				{/each}
+			</select>
+		</label>
+	{/if}
+
 	<!-- Lo operativo primero (turnos); la configuración (ficha y horarios) al final. -->
 	<Tabs
 		tabs={[
@@ -928,6 +984,8 @@
 			<MisDatos />
 		{:else if cargandoFicha}
 			<p class="text-sm text-gray-400 dark:text-gray-500">Cargando...</p>
+		{:else if errorFicha}
+			<EmptyState title="No pudimos cargar tu comercio" description={errorFicha} />
 		{:else if tab === 'ficha'}
 			{#snippet seccion(titulo: string, ayuda: string)}
 				<p class="text-sm font-semibold text-gray-800 dark:text-gray-100">{titulo}</p>
@@ -1385,7 +1443,12 @@
 									error={formErrors.constanciaUrl}
 								/>
 							</div>
-							{#if miEmpresa && estadoVerificacion !== 'verificado'}
+							{#if estadoVerificacion === 'verificado'}
+								<p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+									Si cambiás el CUIT o la constancia, el sello se retira hasta que se revisen de
+									nuevo.
+								</p>
+							{:else if miEmpresa}
 								<div class="mt-3">
 									<Button
 										type="button"
@@ -1720,6 +1783,7 @@
 									type="date"
 									required
 									min={hoyISO()}
+									max={fechaMaxima()}
 									bind:value={turnoManual.fecha}
 									error={erroresTurnoManual.fecha}
 								/>
@@ -1754,7 +1818,8 @@
 										<p class="text-xs text-danger-600">{erroresTurnoManual.hora}</p>
 									{:else if !cargandoOcupados && slotsManual.length === 0}
 										<p class="text-xs text-gray-500 dark:text-gray-400">
-											Ese día no atendés según tus horarios (o ya pasó el horario de hoy). Elegí
+											{motivoSinTurnos(turnoManual.fecha) ??
+												'Ese día no atendés según tus horarios (o ya pasó el horario de hoy).'} Elegí
 											otra fecha.
 										</p>
 									{:else if !cargandoOcupados && libresManual.length === 0}
@@ -1812,6 +1877,23 @@
 						</Button>
 					{/if}
 				</div>
+				<div
+					class="mb-4 inline-flex rounded-full border border-gray-200 bg-white p-1 dark:border-gray-700 dark:bg-gray-900"
+				>
+					{#each [{ anteriores: false, texto: 'Próximos' }, { anteriores: true, texto: 'Anteriores' }] as vista (vista.texto)}
+						<button
+							type="button"
+							aria-pressed={verAnteriores === vista.anteriores}
+							onclick={() => cambiarVistaTurnos(vista.anteriores)}
+							class="rounded-full px-4 py-1.5 text-sm font-semibold transition {verAnteriores ===
+							vista.anteriores
+								? 'bg-brand-500 text-white'
+								: 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100'}"
+						>
+							{vista.texto}
+						</button>
+					{/each}
+				</div>
 			{/if}
 			{#if !miEmpresa}
 				<EmptyState
@@ -1823,7 +1905,12 @@
 			{:else if turnosRecibidos === null}
 				<p class="text-sm text-gray-400 dark:text-gray-500">Cargando turnos...</p>
 			{:else if turnosRecibidos.length === 0}
-				{#if !turnosHabilitados}
+				{#if verAnteriores}
+					<EmptyState
+						title="Todavía no hay turnos anteriores"
+						description="Cuando pase el día de un turno, vas a poder marcar acá si la persona vino."
+					/>
+				{:else if !turnosHabilitados}
 					<EmptyState
 						title="No ofrecés reserva de turnos"
 						description="Activá 'Ofrecer reserva de turnos online' en Mi Ficha si querés recibir turnos por la app."
@@ -1921,7 +2008,7 @@
 											{turno.cliente_email}
 										</a>
 									{/if}
-									{#if turno.cliente_telefono}
+									{#if turno.cliente_telefono && !yaPaso(turno.fecha, turno.hora)}
 										<a
 											href={recordatorioWhatsApp(turno)}
 											target="_blank"
@@ -1932,16 +2019,34 @@
 										</a>
 									{/if}
 								</div>
-								<div class="flex items-center gap-3">
+								<div class="flex flex-wrap items-center justify-end gap-3">
 									<p class="text-lg font-bold text-brand-700 dark:text-brand-400">
 										{turno.hora.slice(0, 5)} hs
 									</p>
-									<button
-										class="text-xs font-medium text-danger-600 hover:underline"
-										onclick={() => (turnoACancelar = turno)}
-									>
-										Cancelar
-									</button>
+									{#if yaPaso(turno.fecha, turno.hora)}
+										<div class="flex gap-2">
+											{#each [{ estado: 'completado', texto: 'Atendido' }, { estado: 'no_asistio', texto: 'No asistió' }] as const as opcion (opcion.estado)}
+												<button
+													type="button"
+													aria-pressed={turno.estado === opcion.estado}
+													onclick={() => marcarAsistencia(turno, opcion.estado)}
+													class="rounded-full border px-3 py-1 text-xs font-semibold transition {turno.estado ===
+													opcion.estado
+														? 'border-brand-500 bg-brand-500 text-white'
+														: 'border-gray-300 text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-800'}"
+												>
+													{opcion.texto}
+												</button>
+											{/each}
+										</div>
+									{:else}
+										<button
+											class="text-xs font-medium text-danger-600 hover:underline"
+											onclick={() => (turnoACancelar = turno)}
+										>
+											Cancelar
+										</button>
+									{/if}
 								</div>
 							</Card>
 						{/each}
